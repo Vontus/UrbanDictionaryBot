@@ -1,38 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { Poller, isTransientError } from "./poller";
+import { Poller } from "./poller";
 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
-
-describe("isTransientError", () => {
-  it.each([
-    "getUpdates failed: Bad Gateway",
-    "getUpdates failed: Gateway Timeout",
-    "getUpdates failed: Service Unavailable",
-    "request timed out",
-    "fetch failed",
-    "read ECONNRESET",
-    "connect ECONNREFUSED 1.2.3.4",
-    "getaddrinfo ENOTFOUND api.telegram.org",
-    "getaddrinfo EAI_AGAIN api.telegram.org",
-    "The operation was aborted",
-  ])("classifies %j as transient", (message) => {
-    expect(isTransientError(new Error(message))).toBe(true);
-  });
-
-  it("classifies AbortError / TimeoutError by name", () => {
-    const abort = new Error("aborted");
-    abort.name = "AbortError";
-    const timeout = new Error("timeout");
-    timeout.name = "TimeoutError";
-    expect(isTransientError(abort)).toBe(true);
-    expect(isTransientError(timeout)).toBe(true);
-  });
-
-  it("does not classify auth/logic errors as transient", () => {
-    expect(isTransientError(new Error("getUpdates failed: Unauthorized"))).toBe(false);
-    expect(isTransientError(new Error("Bad Request: chat not found"))).toBe(false);
-  });
-});
 
 describe("Poller", () => {
   afterEach(() => {

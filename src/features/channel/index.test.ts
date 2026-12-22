@@ -1,0 +1,200 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  jobs: new Map<string, () => Promise<void>>(),
+  config: {
+    logChatId: "log" as string | undefined,
+    channelId: "channel",
+    channelPostTime: "post-time",
+    wotdAnnouncementTime: "preview-time",
+  },
+  getWotds: vi.fn(),
+  getFirstUnsentDef: vi.fn(),
+  saveSentChannelDefId: vi.fn(),
+}));
+
+vi.mock("croner", () => ({
+  Cron: class {
+    constructor(time: string, job: () => Promise<void>) {
+      if (time === "invalid") throw new TypeError("CronPattern: invalid");
+      mocks.jobs.set(time, job);
+    }
+  },
+}));
+vi.mock("../../config", async () => {
+  const actual = await vi.importActual<object>("../../config");
+  return {
+    ...actual,
+    get logChatId() {
+      return mocks.config.logChatId;
+    },
+    get channelId() {
+      return mocks.config.channelId;
+    },
+    get channelPostTime() {
+      return mocks.config.channelPostTime;
+    },
+    get wotdAnnouncementTime() {
+      return mocks.config.wotdAnnouncementTime;
+    },
+  };
+});
+vi.mock("../definitions/scraper", () => ({ getWotds: mocks.getWotds }));
+vi.mock("./store", () => ({
+  getFirstUnsentDef: mocks.getFirstUnsentDef,
+  saveSentChannelDefId: mocks.saveSentChannelDefId,
+}));
+vi.mock("../definitions/templates", () => ({
+  default: { definition: () => "definition" },
+}));
+
+import { init } from ".";
+import { MAX_ATTEMPTS } from "../../shared/retry";
+import type { TelegramClient } from "../../shared/telegram/client";
+
+// Same shape as a real undici failure: the code is only in `cause`.
+const fetchFailed = (code = "ECONNRESET"): Error =>
+  Object.assign(new TypeError("fetch failed"), {
+    cause: Object.assign(new Error(""), { code }),
+  });
+
+const sendMessage = vi.fn();
+const sendDocument = vi.fn();
+const client = { sendMessage, sendDocument } as unknown as TelegramClient;
+
+const messagesTo = (chatId: string): string[] =>
+  sendMessage.mock.calls.filter((c) => c[0] === chatId).map((c) => c[1] as string);
+
+/** Runs a captured cron job to completion; rejects if the job rejects. */
+async function runJob(time: string): Promise<void> {
+  const job = mocks.jobs.get(time);
+  if (job === undefined) throw new Error(`No job scheduled at ${time}`);
+  await Promise.all([job(), vi.runAllTimersAsync()]);
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.resetAllMocks();
+  mocks.jobs.clear();
+  mocks.config.logChatId = "log";
+  mocks.config.channelPostTime = "post-time";
+  mocks.config.wotdAnnouncementTime = "preview-time";
+  mocks.getWotds.mockResolvedValue([]);
+  mocks.getFirstUnsentDef.mockResolvedValue({ defId: 7, word: "yeet" });
+  mocks.saveSentChannelDefId.mockResolvedValue(undefined);
+  sendMessage.mockResolvedValue({});
+  sendDocument.mockResolvedValue({});
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("scheduled WOTD", () => {
+  it("retries a transient failure with growing delays and saves once confirmed", async () => {
+    await init(client);
+    const times: number[] = [];
+    sendMessage.mockImplementation(() => {
+      times.push(Date.now());
+      expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+      return times.length < 3 ? Promise.reject(fetchFailed()) : Promise.resolve({});
+    });
+
+    await runJob("post-time");
+
+    expect(messagesTo("channel")).toHaveLength(3);
+    expect(messagesTo("log")).toHaveLength(0);
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(5000);
+    expect(times[2] - times[1]).toBeGreaterThanOrEqual(10000);
+    expect(mocks.saveSentChannelDefId).toHaveBeenCalledExactlyOnceWith(7);
+  });
+
+  it("gives up without saving or rejecting, even if the notice fails too", async () => {
+    await init(client);
+    sendMessage.mockRejectedValue(fetchFailed());
+
+    await expect(runJob("post-time")).resolves.toBeUndefined();
+
+    expect(messagesTo("channel")).toHaveLength(MAX_ATTEMPTS);
+    expect(messagesTo("log")).toEqual(["WOTD channel post failed: fetch failed (ECONNRESET)"]);
+    expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+    expect(sendDocument).not.toHaveBeenCalled();
+  });
+
+  it("does not retry non-transient errors", async () => {
+    await init(client);
+    sendMessage.mockRejectedValueOnce(
+      new Error("Telegram API error on sendMessage: Bad Request: chat not found"),
+    );
+
+    await runJob("post-time");
+
+    expect(messagesTo("channel")).toHaveLength(1);
+    expect(messagesTo("log")[0]).toContain("chat not found");
+    expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+  });
+
+  it("keeps the word saved and does not resend it when the GIF fails", async () => {
+    await init(client);
+    mocks.getFirstUnsentDef.mockResolvedValue({ defId: 7, word: "yeet", gif: "http://gif" });
+    sendDocument.mockRejectedValue(fetchFailed());
+
+    await runJob("post-time");
+
+    expect(messagesTo("channel")).toHaveLength(1);
+    expect(sendDocument).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+    expect(mocks.saveSentChannelDefId).toHaveBeenCalledExactlyOnceWith(7);
+    expect(messagesTo("log")).toEqual(["WOTD GIF for 'yeet' failed: fetch failed (ECONNRESET)"]);
+  });
+
+  it("survives an outage in the 'No unsent WOTD found' branch of the preview", async () => {
+    await init(client);
+    mocks.getFirstUnsentDef.mockResolvedValue(undefined);
+    sendMessage.mockRejectedValue(fetchFailed("ETIMEDOUT"));
+
+    await expect(runJob("preview-time")).resolves.toBeUndefined();
+
+    const sent = messagesTo("log");
+    expect(sent.filter((m) => m === "No unsent WOTD found")).toHaveLength(MAX_ATTEMPTS);
+    expect(sent).toHaveLength(MAX_ATTEMPTS + 1);
+  });
+
+  it("retries the scrape as well", async () => {
+    await init(client);
+    mocks.getWotds.mockRejectedValueOnce(fetchFailed());
+
+    await runJob("post-time");
+
+    expect(mocks.getWotds).toHaveBeenCalledTimes(2);
+    expect(messagesTo("channel")).toHaveLength(1);
+  });
+
+  it("previews without saving", async () => {
+    await init(client);
+    await runJob("preview-time");
+
+    expect(messagesTo("log")).toHaveLength(1);
+    expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+  });
+});
+
+describe("init", () => {
+  it("does not reject when an ONSTART post fails", async () => {
+    mocks.config.channelPostTime = "ONSTART";
+    sendMessage.mockRejectedValue(fetchFailed());
+
+    await expect(
+      Promise.all([init(client), vi.runAllTimersAsync()]),
+    ).resolves.toBeDefined();
+    expect(messagesTo("channel")).toHaveLength(MAX_ATTEMPTS);
+  });
+
+  it("reports an invalid cron expression and still schedules the other job", async () => {
+    mocks.config.wotdAnnouncementTime = "invalid";
+
+    await init(client);
+
+    expect(messagesTo("log")[0]).toContain("CronPattern: invalid");
+    expect(mocks.jobs.has("post-time")).toBe(true);
+  });
+});

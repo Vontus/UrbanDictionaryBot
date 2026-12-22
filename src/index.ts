@@ -17,9 +17,11 @@ const poller = new Poller(
 
 const start = async (): Promise<void> => {
   await bot.logToTelegram("Bot started");
-  await initChannel(client);
+  // Before initChannel: an ONSTART post may spend minutes retrying.
   poller.start();
+  await initChannel(client);
 };
 
 logger.log("Starting...");
+// Safe to leave floating: every step above handles its own errors.
 void start();

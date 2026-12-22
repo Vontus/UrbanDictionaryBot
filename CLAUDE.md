@@ -56,7 +56,8 @@ src/
 │   ├── channel/       # WOTD scheduling (croner), sender, store
 │   └── stats/         # Aggregator, file store, date helpers
 ├── shared/
-│   └── telegram/      # TelegramClient (fetch), Poller (getUpdates), router, types
+│   ├── retry.ts       # isTransientError, describeError, withRetry (backoff)
+│   └── telegram/      # TelegramClient (fetch), Poller (getUpdates), router, safe (notifyLogChat, runSafely), types
 ├── ud-bot.ts          # UdBot: orchestrates handlers, admin commands, stats display
 ├── bot-command.ts     # Parses /command arg1 arg2 from a Message
 ├── config.ts          # zod schema — validates all env vars at startup
@@ -70,7 +71,7 @@ src/
 
 **Inline keyboard navigation:** Callback data is `{term}_{position}` compressed with `lz-string` → base64. `parseButtonClick` in `features/definitions/keyboards.ts` splits on the last `_` to get term and position, then re-fetches (hits cache). Navigation wraps cyclically.
 
-**WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` compares against `data/channel.json`. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`.
+**WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` compares against `data/channel.json`. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the def ID is saved only after Telegram confirms the message.
 
 **Persistent storage:** JSON files in `DATA_PATH`. `channel.json` holds `{ sentDefIds: number[] }`. Stats are stored per day as `stats/YYYY-MM-DD.json`.
 

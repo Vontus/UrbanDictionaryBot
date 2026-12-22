@@ -3,9 +3,17 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // logToTelegram must be best-effort: a Telegram outage while *reporting* an
 // error (or logging "Bot started") must never throw, or it would surface as an
 // unhandled rejection and crash-loop the process. See issue #56.
+const cron = vi.hoisted(() => ({ job: undefined as undefined | (() => Promise<void>) }));
+vi.mock("croner", () => ({
+  Cron: class {
+    constructor(_time: string, job: () => Promise<void>) {
+      cron.job = job;
+    }
+  },
+}));
 vi.mock("./config", async () => {
   const actual = await vi.importActual<typeof import("./config")>("./config");
-  return { ...actual, logChatId: "12345", statsPostTime: undefined };
+  return { ...actual, logChatId: "12345", statsPostTime: "stats-time" };
 });
 
 import { UdBot } from "./ud-bot";
@@ -52,5 +60,24 @@ describe("UdBot error logging resilience", () => {
       "12345",
       'hello\n\n{"foo":"bar"}',
     );
+  });
+
+  it("the stats cron does not reject when Telegram is down", async () => {
+    const sendMessage = vi.fn().mockRejectedValue(new TypeError("fetch failed"));
+    makeBot(sendMessage as unknown as TelegramClient["sendMessage"]);
+
+    await expect(cron.job?.()).resolves.toBeUndefined();
+    expect(sendMessage).toHaveBeenLastCalledWith("12345", "Stats post failed: fetch failed");
+  });
+
+  it("does not throw on unserializable details or non-Error values", async () => {
+    const sendMessage = vi.fn().mockResolvedValue({});
+    const bot = makeBot(sendMessage as unknown as TelegramClient["sendMessage"]);
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+
+    await expect(bot.logToTelegram("hello", cyclic)).resolves.toBeUndefined();
+    await expect(bot.handleError(undefined as unknown as Error)).resolves.toBeUndefined();
+    expect(sendMessage).toHaveBeenNthCalledWith(1, "12345", "hello");
   });
 });
