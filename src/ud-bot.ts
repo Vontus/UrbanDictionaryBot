@@ -28,6 +28,8 @@ import {
   logChatId,
   statsPostTime,
 } from "./config";
+import { describeError } from "./shared/retry";
+import { notifyLogChat, runSafely } from "./shared/telegram/safe";
 import { TelegramClient } from "./shared/telegram/client";
 import type { SendMessageOptions, EditMessageTextOptions } from "./shared/telegram/client";
 import type { Message, Chat, CallbackQuery, InlineQuery, ChosenInlineResult } from "./shared/telegram/types";
@@ -35,7 +37,7 @@ import type { UpdateHandlers } from "./shared/telegram/router";
 
 export class UdBot {
   constructor(private client: TelegramClient) {
-    void this.schedulePostStats();
+    void runSafely(client, "Stats scheduling", () => this.schedulePostStats());
   }
 
   getHandlers(): UpdateHandlers {
@@ -58,11 +60,10 @@ export class UdBot {
   async schedulePostStats(): Promise<void> {
     if (logChatId != null && statsPostTime != null) {
       logger.log(`Scheduling posting stats at ${statsPostTime}`);
-      new Cron(statsPostTime, () => {
-        if (logChatId != null) {
-          void this.sendStats(logChatId, yesterday());
-        }
-      });
+      const chatId = logChatId;
+      new Cron(statsPostTime, () =>
+        runSafely(this.client, "Stats post", () => this.sendStats(chatId, yesterday())),
+      );
     }
   }
 
@@ -245,9 +246,10 @@ export class UdBot {
   }
 
   async handleError(error: Error, message?: Message): Promise<void> {
-    logger.error(error);
+    // As a second argument so the logger prints `error.cause` too.
+    logger.error("Error:", error);
     await this.logToTelegram(
-      error.message,
+      describeError(error),
       message != null
         ? {
             text: message.text,
@@ -259,20 +261,16 @@ export class UdBot {
   }
 
   async logToTelegram(message: string, moreInfo?: unknown): Promise<void> {
-    if (logChatId == null) return;
     let msg = message;
     if (moreInfo != null) {
-      msg += "\n\n" + JSON.stringify(moreInfo);
+      // Reporting an error must never become a new error.
+      try {
+        msg += "\n\n" + JSON.stringify(moreInfo);
+      } catch (err) {
+        logger.error("Could not serialize log details:", err);
+      }
     }
-    // Reporting an error must never become a new error: if Telegram is down,
-    // fall back to the local logger instead of throwing (which would surface
-    // as an unhandled rejection and crash the process). See issue #56.
-    try {
-      await this.client.sendMessage(logChatId, msg);
-    } catch (err) {
-      logger.error("Failed to log to Telegram:", err);
-      logger.error("Original message:", msg);
-    }
+    await notifyLogChat(this.client, msg);
   }
 
   async handleAdminCommand(command: BotCommand): Promise<void> {

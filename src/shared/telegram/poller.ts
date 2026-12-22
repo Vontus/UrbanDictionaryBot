@@ -1,27 +1,6 @@
 import logger from "../../logger";
+import { describeError, isTransientError } from "../retry";
 import type { Update } from "./types";
-
-// Telegram-side outages and network blips are expected and recoverable: the
-// poll loop already backs off and retries, so they should be logged locally
-// rather than routed through a Telegram-dependent error reporter. See issue #56.
-const TRANSIENT_ERROR_PATTERNS = [
-  /Bad Gateway/i,
-  /Gateway Timeout/i,
-  /Service Unavailable/i,
-  /timed? ?out/i,
-  /ECONNRESET/i,
-  /ECONNREFUSED/i,
-  /ENOTFOUND/i,
-  /EAI_AGAIN/i,
-  /network/i,
-  /fetch failed/i,
-  /aborted/i,
-];
-
-export const isTransientError = (error: Error): boolean =>
-  error.name === "AbortError" ||
-  error.name === "TimeoutError" ||
-  TRANSIENT_ERROR_PATTERNS.some((p) => p.test(error.message));
 
 export class Poller {
   private offset = 0;
@@ -58,7 +37,7 @@ export class Poller {
         const err = error as Error;
         if (isTransientError(err)) {
           // Recoverable upstream blip: log and keep polling.
-          logger.warn(`getUpdates transient error, retrying: ${err.message}`);
+          logger.warn(`getUpdates transient error, retrying: ${describeError(err)}`);
         } else {
           this.onError(err);
         }
