@@ -1,4 +1,25 @@
 import type { Message, InlineKeyboardMarkup, InlineQueryResult } from "./types";
+import { isConnectError, isTransientError, withRetry } from "../retry";
+
+export const REQUEST_TIMEOUT_MS = 30000;
+export const REQUEST_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 500;
+
+// Repeating these has no visible effect, so they can be retried even when
+// Telegram may already have processed the first request. Anything that sends a
+// message is left out, since repeating it could post a duplicate.
+const REPEATABLE_METHODS = new Set([
+  "editMessageText",
+  "answerInlineQuery",
+  "answerCallbackQuery",
+]);
+
+// Our own timeout is not retried: the user has already waited long enough.
+const canRetry = (method: string, error: unknown): boolean =>
+  isConnectError(error) ||
+  (REPEATABLE_METHODS.has(method) &&
+    isTransientError(error) &&
+    (error as Error).name !== "TimeoutError");
 
 export interface SendMessageOptions {
   parse_mode?: "HTML" | "Markdown" | "MarkdownV2";
@@ -23,13 +44,30 @@ export interface AnswerInlineQueryOptions {
 export class TelegramClient {
   constructor(private token: string) {}
 
-  private async call<T>(method: string, body: Record<string, unknown>): Promise<T> {
+  private call<T>(method: string, body: Record<string, unknown>): Promise<T> {
+    return withRetry(method, (attempt) => this.request<T>(method, body, attempt), {
+      maxAttempts: REQUEST_ATTEMPTS,
+      baseDelayMs: RETRY_DELAY_MS,
+      shouldRetry: (error) => canRetry(method, error),
+    });
+  }
+
+  private async request<T>(
+    method: string,
+    body: Record<string, unknown>,
+    attempt: number,
+  ): Promise<T> {
     const res = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const data = (await res.json()) as { ok: boolean; result: T; description?: string };
+    // The edit was applied by an earlier attempt whose response got lost.
+    if (!data.ok && attempt > 1 && data.description?.includes("message is not modified")) {
+      return true as T;
+    }
     if (!data.ok) throw new Error(`Telegram API error on ${method}: ${data.description}`);
     return data.result;
   }

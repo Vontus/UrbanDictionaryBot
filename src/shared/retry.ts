@@ -5,6 +5,8 @@ interface ErrorLike {
   message?: string;
   code?: string;
   cause?: unknown;
+  syscall?: string;
+  errors?: unknown[];
 }
 
 // Telegram-side outages and network blips are expected and recoverable, so
@@ -47,6 +49,21 @@ export const isTransientError = (error: unknown): boolean =>
       TRANSIENT_ERROR_PATTERNS.some((p) => p.test(`${code ?? ""} ${message ?? ""}`)),
   );
 
+/**
+ * True if the connection was never established, so the server cannot have seen
+ * the request and repeating it is always safe. When a host has several
+ * addresses, Node reports one error per address in an AggregateError.
+ */
+export function isConnectError(error: unknown): boolean {
+  return errorChain(error).some(
+    ({ code, syscall, errors }) =>
+      code === "UND_ERR_CONNECT_TIMEOUT" ||
+      syscall === "connect" ||
+      syscall === "getaddrinfo" ||
+      (Array.isArray(errors) && errors.length > 0 && errors.every(isConnectError)),
+  );
+}
+
 /** One-line description including the causes, e.g. "fetch failed (ECONNRESET)". */
 export function describeError(error: unknown): string {
   const [head, ...causes] = errorChain(error);
@@ -58,20 +75,34 @@ export function describeError(error: unknown): string {
 export const MAX_ATTEMPTS = 6;
 const BASE_DELAY_MS = 5000;
 
+export interface RetryOptions {
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  shouldRetry?: (error: unknown) => boolean;
+}
+
 /**
- * Runs `operation`, retrying transient errors with exponential backoff
- * (5s, 10s, 20s, 40s, 80s). Rethrows non-transient errors immediately and the
- * last error once attempts run out.
+ * Runs `operation`, retrying with exponential backoff (by default transient
+ * errors, after 5s, 10s, 20s, 40s, 80s). Rethrows other errors immediately and
+ * the last error once attempts run out.
  */
-export async function withRetry<T>(name: string, operation: () => Promise<T>): Promise<T> {
+export async function withRetry<T>(
+  name: string,
+  operation: (attempt: number) => Promise<T>,
+  {
+    maxAttempts = MAX_ATTEMPTS,
+    baseDelayMs = BASE_DELAY_MS,
+    shouldRetry = isTransientError,
+  }: RetryOptions = {},
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await operation();
+      return await operation(attempt);
     } catch (error) {
-      if (attempt >= MAX_ATTEMPTS || !isTransientError(error)) throw error;
-      const delay = BASE_DELAY_MS * 2 ** (attempt - 1) + Math.floor(Math.random() * 1000);
+      if (attempt >= maxAttempts || !shouldRetry(error)) throw error;
+      const delay = baseDelayMs * 2 ** (attempt - 1) + Math.floor(Math.random() * Math.min(baseDelayMs, 1000));
       logger.warn(
-        `${name}: attempt ${attempt}/${MAX_ATTEMPTS} failed, retrying in ${delay}ms: ${describeError(error)}`,
+        `${name}: attempt ${attempt}/${maxAttempts} failed, retrying in ${delay}ms: ${describeError(error)}`,
       );
       await new Promise((r) => setTimeout(r, delay));
     }

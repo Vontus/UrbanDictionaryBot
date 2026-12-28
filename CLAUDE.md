@@ -56,7 +56,7 @@ src/
 │   ├── channel/       # WOTD scheduling (croner), sender, store
 │   └── stats/         # Aggregator, file store, date helpers
 ├── shared/
-│   ├── retry.ts       # isTransientError, describeError, withRetry (backoff)
+│   ├── retry.ts       # isTransientError, isConnectError, describeError, withRetry (backoff)
 │   └── telegram/      # TelegramClient (fetch), Poller (getUpdates), router, safe (notifyLogChat, runSafely), types
 ├── ud-bot.ts          # UdBot: orchestrates handlers, admin commands, stats display
 ├── bot-command.ts     # Parses /command arg1 arg2 from a Message
@@ -68,6 +68,8 @@ src/
 ```
 
 **Request flow:** `Poller` calls `getUpdates`, `router.route()` dispatches each update to `UdBot`'s handlers. Messages and inline queries hit `features/definitions/api.ts`, which checks an in-memory `DefinitionCache`, then the UD REST API, then falls back to a cheerio scrape of `urbandictionary.com`.
+
+**Telegram request retries:** `TelegramClient` makes up to 3 quick attempts. If the connection was never established, any method is retried; after that point only methods in `REPEATABLE_METHODS` are, because repeating a send could post a duplicate. `src/index.ts` raises Node's per-address connection timeout from 250ms to 5s so the OS can resend a lost packet.
 
 **Inline keyboard navigation:** Callback data is `{term}_{position}` compressed with `lz-string` → base64. `parseButtonClick` in `features/definitions/keyboards.ts` splits on the last `_` to get term and position, then re-fetches (hits cache). Navigation wraps cyclically.
 
