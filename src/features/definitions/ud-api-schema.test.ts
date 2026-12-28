@@ -28,6 +28,17 @@ describe("udApiDefinitionSchema", () => {
     expect(result.gif).toBeUndefined();
   });
 
+  it.each(["example", "permalink", "author"] as const)(
+    "turns a null %s into an empty string",
+    (field) => {
+      const result = udApiDefinitionSchema.parse({
+        ...validItem,
+        [field]: null,
+      });
+      expect(result[field]).toBe("");
+    },
+  );
+
   it("ignores unknown extra fields", () => {
     const result = udApiDefinitionSchema.parse({
       ...validItem,
@@ -39,7 +50,9 @@ describe("udApiDefinitionSchema", () => {
   });
 
   it("rejects an item missing required fields", () => {
-    expect(udApiDefinitionSchema.safeParse({ word: "test" }).success).toBe(false);
+    expect(udApiDefinitionSchema.safeParse({ word: "test" }).success).toBe(
+      false,
+    );
   });
 
   it("rejects an item with a wrong-typed defid", () => {
@@ -79,11 +92,18 @@ describe("udApiResponseSchema", () => {
     expect(udApiResponseSchema.safeParse({ list: "nope" }).success).toBe(false);
   });
 
-  it("rejects a list containing a structurally broken item", () => {
-    const result = udApiResponseSchema.safeParse({
-      list: [validItem, { not: "a definition" }],
+  it("drops broken items and keeps the valid ones", () => {
+    const result = udApiResponseSchema.parse({
+      list: [{ not: "a definition" }, validItem, null],
     });
-    expect(result.success).toBe(false);
+    expect(result.list).toEqual([validItem]);
+  });
+
+  it("rejects a list where every item is broken", () => {
+    expect(
+      udApiResponseSchema.safeParse({ list: [{ not: "a definition" }] })
+        .success,
+    ).toBe(false);
   });
 
   it("rejects a null payload", () => {
