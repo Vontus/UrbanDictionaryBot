@@ -5,10 +5,13 @@ export function formatDate(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+export function addDays(date: Date, days: number): Date {
+  // Through the calendar, since days are 23 or 25 hours long on clock changes.
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
+}
+
 export function yesterday(): Date {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  return d;
+  return addDays(new Date(), -1);
 }
 
 export function parseDate(str: string): Date | null {

@@ -17,6 +17,8 @@ vi.mock("./config", async () => {
 });
 
 import { UdBot } from "./ud-bot";
+import { BotCommand } from "./bot-command";
+import type { Message } from "./shared/telegram/types";
 import type { TelegramClient } from "./shared/telegram/client";
 
 describe("UdBot error logging resilience", () => {
@@ -68,6 +70,33 @@ describe("UdBot error logging resilience", () => {
 
     await expect(cron.job?.()).resolves.toBeUndefined();
     expect(sendMessage).toHaveBeenLastCalledWith("12345", "Stats post failed: fetch failed");
+  });
+
+  it.each([
+    ["Monday", new Date(2026, 5, 15), 2],
+    ["Tuesday", new Date(2026, 5, 16), 1],
+  ])("the stats cron run on a %s sends the right reports", async (_day, date, messages) => {
+    vi.useFakeTimers({ now: date });
+    try {
+      const sendMessage = vi.fn().mockResolvedValue({});
+      makeBot(sendMessage as unknown as TelegramClient["sendMessage"]);
+      await cron.job?.();
+      expect(sendMessage).toHaveBeenCalledTimes(messages);
+      if (messages === 2) expect(sendMessage.mock.calls[1][1]).toContain("Últimos 7 días");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["/stats month", "Últimos 30 días"],
+    ["/stats 2026-06-15", "Lunes 15 jun 2026"],
+    ["/stats nope", "doesn’t fit the format"],
+  ])("answers %s", async (text, expected) => {
+    const sendMessage = vi.fn().mockResolvedValue({});
+    const bot = makeBot(sendMessage as unknown as TelegramClient["sendMessage"]);
+    await bot.handleStatsCommand(new BotCommand({ text, chat: { id: 1 } } as Message));
+    expect(sendMessage.mock.calls[0][1]).toContain(expected);
   });
 
   it("does not throw on unserializable details or non-Error values", async () => {

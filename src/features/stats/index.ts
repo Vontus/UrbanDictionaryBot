@@ -1,29 +1,39 @@
-import { readDay, writeDay } from "./store";
-import { aggregate, addInteraction } from "./aggregator";
+import { StatsStore } from "./store";
+import { dayReport, periodReport, Period, PERIOD_DAYS } from "./report";
+import { formatDate } from "./date";
+import { InteractionType } from "./types";
+import { dataPath } from "../../config";
 
 export { InteractionType } from "./types";
-export { yesterday, parseDate, isSameDay, formatDate } from "./date";
+export { yesterday, parseDate } from "./date";
 
-let queue: Promise<unknown> = Promise.resolve();
+let store: StatsStore | undefined;
+
+function getStore(): StatsStore {
+  return (store ??= new StatsStore(dataPath));
+}
 
 /**
- * Runs `task` after the ones before it. Updating a day rewrites its whole file,
- * so overlapping updates would overwrite each other.
+ * Opens the database, importing the legacy JSON files the first time. Returns
+ * the names of the files that could not be read.
  */
-function enqueue<T>(task: () => Promise<T>): Promise<T> {
-  const result = queue.then(task);
-  // A failure is reported to its caller and must not block later tasks.
-  queue = result.catch(() => undefined);
-  return result;
+export function initStats(): string[] {
+  return getStore().skippedFiles;
 }
 
-export function addStats(userId: number, interactionType: import("./types").InteractionType): Promise<void> {
-  const today = new Date();
-  return enqueue(async () =>
-    writeDay(today, addInteraction(await readDay(today), userId, interactionType)),
-  );
+// Async so that a database error rejects instead of being thrown at the caller.
+export async function addStats(userId: number, interactionType: InteractionType): Promise<void> {
+  getStore().add(formatDate(new Date()), userId, interactionType);
 }
 
-export async function getStatsFrom(date: Date): Promise<Record<string, number> & { "unique-users": number }> {
-  return aggregate(await enqueue(() => readDay(date)));
+export function isPeriod(value: string): value is Period {
+  return Object.keys(PERIOD_DAYS).includes(value);
+}
+
+export function getDayReport(date: Date): string {
+  return dayReport(getStore(), date);
+}
+
+export function getPeriodReport(period: Period): string {
+  return periodReport(getStore(), period);
 }
