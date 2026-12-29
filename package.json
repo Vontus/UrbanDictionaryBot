@@ -38,14 +38,13 @@
   },
   "dependencies": {
     "@grammyjs/types": "^3.27.3",
-    "@types/cheerio": "^0.22.35",
     "@types/debug": "^4.1.13",
     "@types/lz-string": "^1.5.0",
     "@types/node": "^25.9.1",
-    "cheerio": "1.0.0-rc.12",
     "croner": "^10.0.1",
     "debug": "^4.3.4",
     "lz-string": "^1.5.0",
+    "parse5": "^8.1.1",
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
@@ -55,9 +54,5 @@
   "lint-staged": {
     "*.{js,jsx,ts,tsx}": "eslint --fix --max-warnings=0",
     "*.{css,md,json}": "prettier --write --ignore-unknown"
-  },
-  "overrides": {
-    "css-what": "^8.1.0",
-    "parse5": "^8.1.1"
   }
 }
