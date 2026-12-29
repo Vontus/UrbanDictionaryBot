@@ -35,20 +35,24 @@ export function openDatabase(folder: string): OpenedDatabase {
     const skippedFiles: string[] = [];
     // Each step runs once. Add new ones at the end and never reorder them.
     const steps = [createStats, createSentDefs, createWotdQueue];
-    const { user_version: version } = db.prepare("PRAGMA user_version").get() as {
-      user_version: number;
-    };
-    steps.slice(version).forEach((step, i) => {
-      // All or nothing, so an interrupted step starts again from scratch.
-      db.exec("BEGIN");
+    const getVersion = db.prepare("PRAGMA user_version");
+    for (let done = false; !done; ) {
+      // All or nothing, so an interrupted step starts again from scratch. Takes
+      // the lock before reading the version, as another process may be upgrading.
+      db.exec("BEGIN IMMEDIATE");
       try {
-        step(db, folder, skippedFiles);
-        db.exec(`PRAGMA user_version = ${version + i + 1}; COMMIT`);
+        const { user_version: version } = getVersion.get() as { user_version: number };
+        done = version >= steps.length;
+        if (!done) {
+          steps[version](db, folder, skippedFiles);
+          db.exec(`PRAGMA user_version = ${version + 1}`);
+        }
+        db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
       }
-    });
+    }
     return { db, skippedFiles };
   } catch (error) {
     db.close();
