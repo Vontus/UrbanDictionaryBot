@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Before committing
 
-Always run these before creating a commit. CI (`.github/workflows/ci.yml`) repeats them on every pull request. `main` is protected: changes need a pull request with the `check` job passing, and are deployed as soon as they are merged:
+Always run these before creating a commit. CI (`.github/workflows/ci.yml`) repeats them on every pull request. `main` is protected: changes need a pull request with the `check` job passing, so treat every merge as a production release:
 
 ```bash
 npm run lint
@@ -90,7 +90,7 @@ node dist/wotd-queue.js list
 node dist/wotd-queue.js remove <defId>...
 ```
 
-A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "gif": "https://…" }`. This repository is public: never commit batches, nor anything about access to the production server.
+A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "gif": "https://…" }`. Never commit batches, credentials or details of any specific deployment.
 
 **Persistent storage:** `bot.db` in `DATA_PATH`, using the built-in `node:sqlite` (Node 22.13+; still experimental in Node 22). `daily` has one row per date, user and interaction type; `sent_defs` has every definition posted to the channel; `wotd_queue` has the words waiting to be posted. To change the schema, add a step at the end of `steps` in `src/database.ts`; never edit one already released. The first steps import the legacy `stats/YYYY-MM-DD.json` and `channel.json`, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `bot.db-wal` too.
 
