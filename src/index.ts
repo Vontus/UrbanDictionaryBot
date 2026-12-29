@@ -24,7 +24,7 @@ const poller = new Poller(
 
 const start = async (): Promise<void> => {
   await bot.logToTelegram("Bot started");
-  await runSafely(client, "Opening stats", () => bot.openStats());
+  await runSafely(client, "Opening database", () => bot.openDatabase());
   // Before initChannel: an ONSTART post may spend minutes retrying.
   poller.start();
   await initChannel(client);

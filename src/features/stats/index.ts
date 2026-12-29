@@ -2,7 +2,7 @@ import { StatsStore } from "./store";
 import { dayReport, periodReport, Period, PERIOD_DAYS } from "./report";
 import { formatDate } from "./date";
 import { InteractionType } from "./types";
-import { dataPath } from "../../config";
+import { getDatabase } from "../../database";
 
 export { InteractionType } from "./types";
 export { yesterday, parseDate } from "./date";
@@ -10,15 +10,7 @@ export { yesterday, parseDate } from "./date";
 let store: StatsStore | undefined;
 
 function getStore(): StatsStore {
-  return (store ??= new StatsStore(dataPath));
-}
-
-/**
- * Opens the database, importing the legacy JSON files the first time. Returns
- * the names of the files that could not be read.
- */
-export function initStats(): string[] {
-  return getStore().skippedFiles;
+  return (store ??= new StatsStore(getDatabase().db));
 }
 
 // Async so that a database error rejects instead of being thrown at the caller.
