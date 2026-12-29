@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Before committing
 
-Always run these before creating a commit — there is no CI:
+Always run these before creating a commit. CI (`.github/workflows/ci.yml`) repeats them on every pull request, but a push to `main` is deployed without waiting for it:
 
 ```bash
 npm run lint
