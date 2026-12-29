@@ -16,7 +16,7 @@ npm run build
 
 ```bash
 npm run build        # Compile TypeScript to dist/
-npm run dev          # Start with nodemon (hot reload, ts-node, inspector on port 6068)
+npm run dev          # Start with nodemon (hot reload, ts-node, inspector on 127.0.0.1:6068)
 npm run start        # Run compiled dist/index.js (production mode, requires .env)
 npm run lint         # ESLint check
 npm run lint:fix     # ESLint auto-fix
@@ -68,7 +68,7 @@ src/
 └── util.ts            # isArabic
 ```
 
-**Request flow:** `Poller` calls `getUpdates`, `router.route()` dispatches each update to `UdBot`'s handlers. Messages and inline queries hit `features/definitions/api.ts`, which checks an in-memory `DefinitionCache`, then the UD REST API, then falls back to a cheerio scrape of `urbandictionary.com`.
+**Request flow:** `Poller` calls `getUpdates`, `router.route()` dispatches each update to `UdBot`'s handlers. Messages and inline queries hit `features/definitions/api.ts`, which checks an in-memory `DefinitionCache` (500 terms, 24h), then the UD REST API, then falls back to a cheerio scrape of `urbandictionary.com`.
 
 **Telegram request retries:** `TelegramClient` makes up to 3 quick attempts. If the connection was never established, any method is retried; after that point only methods in `REPEATABLE_METHODS` are, because repeating a send could post a duplicate. `src/index.ts` raises Node's per-address connection timeout from 250ms to 5s so the OS can resend a lost packet.
 
@@ -80,7 +80,7 @@ src/
 
 **WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` compares against `data/channel.json`. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the def ID is saved only after Telegram confirms the message.
 
-**Persistent storage:** JSON files in `DATA_PATH`. `channel.json` holds `{ sentDefIds: number[] }`. Stats are stored per day as `stats/YYYY-MM-DD.json`.
+**Persistent storage:** JSON files in `DATA_PATH`. `channel.json` holds `{ sentDefIds: number[] }`. Stats are stored per day as `stats/YYYY-MM-DD.json`; `features/stats/index.ts` queues every read and write, since overlapping updates would lose data.
 
 **Admin commands** (sent in `LOG_CHAT_ID` by `ADMIN_ID`):
 
