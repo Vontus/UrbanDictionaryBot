@@ -88,6 +88,7 @@ export DATA_PATH=... BOT_TOKEN=unused
 node dist/wotd-queue.js add < batch.json   # all or nothing
 node dist/wotd-queue.js votes < votes.json # [{ "defId": 1, "up": 120, "down": 8 }]
 node dist/wotd-queue.js list
+node dist/wotd-queue.js reject "<reason>" <defId>...
 node dist/wotd-queue.js remove <defId>...
 ```
 
@@ -105,7 +106,7 @@ A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "o
 | `/wotd` | Sends WOTD preview to the log chat without saving |
 | `/wotd ch` / `/wotd channel` | Posts to the configured channel and records the def ID |
 | `/wotd <chatId>` | Posts WOTD to an arbitrary chat ID |
-| `/review` | Private chat only. Shows each pending word as in the channel, with buttons to approve or reject it, starting with the first day without a word. The options for a special day are browsed with numbered buttons. Sending a GIF, or a link to one, puts it on that word. Each word replaces the messages of the previous one, and a button goes back to it |
+| `/review` | Private chat only. Shows each pending word as in the channel, with buttons to approve or reject it, and optionally say why it was rejected, with a button or replying to the question, starting with the first day without a word. The options for a special day are browsed with numbered buttons. Sending a GIF, or a link to one, puts it on that word. Each word replaces the messages of the previous one, and a button goes back to it |
 | `/queue` | Has buttons to open an approved word, to withdraw it or change its GIF. Lists the words of the coming days, until when there are words and special days, and the special days without a word |
 
 ## Production dependencies

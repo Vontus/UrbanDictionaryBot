@@ -20,6 +20,8 @@ export interface QueuedWotd {
   /** Votes on UD when they were last read, or null if they never were. */
   upvotes: number | null;
   downvotes: number | null;
+  /** Why it was rejected, if the admin said so. */
+  reason: string | null;
   status: Status;
 }
 
@@ -67,7 +69,7 @@ const batchSchema = z
   .min(1);
 
 const SELECT_UNSENT = `
-  SELECT def_id AS defId, word, date, expires, occasion, gif, upvotes, downvotes, status
+  SELECT def_id AS defId, word, date, expires, occasion, gif, upvotes, downvotes, reason, status
   FROM wotd_queue
   WHERE def_id NOT IN (SELECT def_id FROM sent_defs)
 `;
@@ -119,7 +121,7 @@ export function setStatus(defId: number, status: Exclude<Status, "skipped">): bo
   if (entry === undefined || entry.status === status) return false;
   inTransaction((db) => {
     db.prepare(
-      `UPDATE wotd_queue SET status = ?, reviewed_at = CASE WHEN ? = 'pending' THEN NULL
+      `UPDATE wotd_queue SET status = ?, reason = NULL, reviewed_at = CASE WHEN ? = 'pending' THEN NULL
          ELSE (SELECT COALESCE(MAX(reviewed_at), 0) + 1 FROM wotd_queue) END
        WHERE def_id = ?`,
     ).run(status, status, defId);
@@ -147,6 +149,21 @@ export function rejectOptions(date: string): void {
        WHERE date = ? AND status = 'pending'`,
     )
     .run(date);
+}
+
+/**
+ * Adds why a word was rejected, after any reason it already had. It applies to
+ * all the options rejected with it. False if it is not rejected.
+ */
+export function addReason(defId: number, reason: string): boolean {
+  const { changes } = getDatabase()
+    .db.prepare(
+      `UPDATE wotd_queue SET reason = CASE WHEN reason IS NULL THEN ? ELSE reason || ': ' || ? END
+       WHERE status = 'rejected'
+         AND reviewed_at = (SELECT reviewed_at FROM wotd_queue WHERE def_id = ?)`,
+    )
+    .run(reason, reason, defId);
+  return Number(changes) > 0;
 }
 
 /** Makes the words of a decision pending again, with the options it skipped. */
@@ -232,6 +249,14 @@ export function getReviewMessages(): number[] {
 export function forgetReviewMessages(messageIds: number[]): void {
   const forget = getDatabase().db.prepare("DELETE FROM wotd_review_messages WHERE message_id = ?");
   for (const id of messageIds) forget.run(id);
+}
+
+/** The word that a message on screen is about. */
+export function getWordOfMessage(messageId: number): QueuedWotd | undefined {
+  const row = getDatabase()
+    .db.prepare("SELECT def_id AS defId FROM wotd_review_messages WHERE message_id = ?")
+    .get(messageId);
+  return row != null ? getQueued(row.defId as number) : undefined;
 }
 
 /** The word on screen: the last one shown, if it is pending or approved. */

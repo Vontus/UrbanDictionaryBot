@@ -23,7 +23,12 @@ import {
 } from "./features/stats";
 import { formatDate } from "./features/stats/date";
 import { nextPostDate } from "./features/channel";
-import { handleReviewButton, handleReviewGif, startReview } from "./features/channel/review";
+import {
+  handleReviewButton,
+  handleReviewGif,
+  handleReviewReply,
+  startReview,
+} from "./features/channel/review";
 import { isReviewButton } from "./features/channel/review-button";
 import { queueScreen } from "./features/channel/queue-report";
 import { sendWord as sendChannelWord } from "./features/channel/sender";
@@ -146,7 +151,10 @@ export class UdBot {
   }
 
   async handlePrivateChat(message: Message): Promise<void> {
-    if (isAdmin(message.from?.id) && (await handleReviewGif(this.client, message))) return;
+    if (isAdmin(message.from?.id)) {
+      if (await handleReviewGif(this.client, message)) return;
+      if (await handleReviewReply(this.client, message)) return;
+    }
 
     if (message.text == null) {
       return await this.sendHelp(message.chat);

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const getById = vi.hoisted(() => vi.fn());
 vi.mock("../definitions/api", () => ({ default: { getById } }));
 
-import { handleReviewButton, handleReviewGif, startReview } from "./review";
+import { handleReviewButton, handleReviewGif, handleReviewReply, startReview } from "./review";
 import { addToQueue, getQueued, listQueue, saveVotes, setStatus } from "./queue";
 import { queueReport, queueScreen, supplyWarning } from "./queue-report";
 import { saveSentChannelDef } from "./store";
@@ -133,7 +133,8 @@ describe("WOTD review", () => {
     expect(screen).toEqual(sent.slice(-3).map(({ id }) => id));
     await press("reject:1");
     await press("reject:2");
-    expect(screen).toEqual([sent[sent.length - 1].id]);
+    // The question about the last word and the final notice.
+    expect(screen).toEqual(sent.slice(-2).map(({ id }) => id));
     await start();
     expect(screen).toHaveLength(1);
   });
@@ -250,6 +251,58 @@ describe("review order", () => {
     expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Wed 30 Dec");
     await press("approve:2");
     expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Thu 31 Dec");
+  });
+});
+
+describe("reasons for rejecting", () => {
+  /** Rejects w1, the first word without a date, and returns the question. */
+  const rejectFirst = async (): Promise<{ id: number; text: string }> => {
+    await start();
+    sent = [];
+    await press("reject:1");
+    return sent[0];
+  };
+  const reply = (message_id: number, text: string): Promise<boolean> =>
+    handleReviewReply(client, fromUser({ text, reply_to_message: { message_id } }));
+  const reasonOf = (defId: number): string | null | undefined => getQueued(defId)?.reason;
+
+  it("asks above the next word, and goes on without an answer", async () => {
+    const question = await rejectFirst();
+    expect(question.text).toContain("Rejected “w1”. Why?");
+    expect(last()).toContain("<b>w2</b>");
+    await press("approve:2");
+    expect(screen).not.toContain(question.id);
+    expect(getQueued(1)).toMatchObject({ status: "rejected", reason: null });
+    expect(sent.filter(({ text }) => text.includes("Why?"))).toHaveLength(1);
+  });
+
+  it("takes a button and a reply, and stays on the next word", async () => {
+    const question = await rejectFirst();
+    await press("seen:1");
+    expect(reasonOf(1)).toBe("Seen it");
+    expect(await reply(question.id, "chiste <viejo>")).toBe(true);
+    expect(reasonOf(1)).toBe("Seen it: chiste <viejo>");
+    expect(editMessageText.mock.lastCall?.[0]).toContain("Seen it: chiste &lt;viejo&gt;");
+    await press("approve:2");
+    expect(statusOf(2)).toBe("approved");
+    expect(screen).toHaveLength(sent.filter(({ id }) => screen.includes(id)).length);
+  });
+
+  it("applies to every option rejected at once, and is lost on going back", async () => {
+    await press("open:3");
+    await press("none:3");
+    await press("dull:3");
+    expect([reasonOf(3), reasonOf(4), reasonOf(1)]).toEqual(["Not funny", "Not funny", null]);
+    await press("back:3");
+    expect([reasonOf(3), reasonOf(4)]).toEqual([null, null]);
+  });
+
+  it("ignores texts that do not answer the question", async () => {
+    const question = await rejectFirst();
+    expect(await handleReviewReply(client, fromUser({ text: "yeet" }))).toBe(false);
+    expect(await reply(sent[sent.length - 1].id, "yeet")).toBe(false);
+    expect(await reply(question.id, "/queue")).toBe(false);
+    expect(reasonOf(1)).toBeNull();
   });
 });
 

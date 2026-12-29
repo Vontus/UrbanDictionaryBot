@@ -34,7 +34,7 @@ export function openDatabase(folder: string): OpenedDatabase {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
     const skippedFiles: string[] = [];
     // Each step runs once. Add new ones at the end and never reorder them.
-    const steps = [createStats, createSentDefs, createWotdQueue, addExpires, addVotes];
+    const steps = [createStats, createSentDefs, createWotdQueue, addExpires, addVotes, addReason];
     const getVersion = db.prepare("PRAGMA user_version");
     for (let done = false; !done; ) {
       // All or nothing, so an interrupted step starts again from scratch. Takes
@@ -178,4 +178,9 @@ function addVotes(db: DatabaseSync): void {
   // The votes on UD when they were last read, which its API does not give.
   db.exec("ALTER TABLE wotd_queue ADD COLUMN upvotes INTEGER");
   db.exec("ALTER TABLE wotd_queue ADD COLUMN downvotes INTEGER");
+}
+
+function addReason(db: DatabaseSync): void {
+  // Why a word was rejected, to choose better ones.
+  db.exec("ALTER TABLE wotd_queue ADD COLUMN reason TEXT");
 }
