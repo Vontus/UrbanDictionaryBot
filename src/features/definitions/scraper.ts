@@ -1,6 +1,6 @@
 import { UdDefinition } from "./definition";
 import { attr, findAll, findByClass, parseHtml, textOf, type Element } from "./html";
-import { fetchUd } from "./http";
+import { fetchUd, UdHttpError } from "./http";
 
 const cleanUrl = "https://www.urbandictionary.com";
 const defineUrl = `${cleanUrl}/define.php`;
@@ -42,11 +42,17 @@ export async function getWotds(): Promise<UdDefinition[]> {
 }
 
 export async function searchTerm(term: string): Promise<UdDefinition[]> {
-  const firstPage = parseHtml(await requestWeb(1, term));
-
-  if (findByClass(firstPage, "shrug").length > 0) {
-    return [];
+  let html: string;
+  try {
+    html = await requestWeb(1, term);
+  } catch (error) {
+    if (error instanceof UdHttpError && error.status === 404) {
+      return [];
+    }
+    throw error;
   }
+
+  const firstPage = parseHtml(html);
 
   let pages = 1;
   for (const link of findAll(firstPage, (e) => e.tagName === "a")) {
