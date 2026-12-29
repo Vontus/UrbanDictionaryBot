@@ -9,12 +9,12 @@ const definitionTemplate = readTemplate("definition");
 
 export default {
   definition(data: Pick<UdDefinition, "permalink" | "word" | "author" | "formattedDefinition" | "formattedExample">): string {
-    return format(definitionTemplate, data);
+    return render(data);
   },
 };
 
 export function buildDefinitionText(definition: UdDefinition, limit = messageCharacterLimit): string {
-  const full = format(definitionTemplate, definition);
+  const full = render(definition);
   if (full.length <= limit) return full;
 
   const readMore = ` <a href="${definition.permalink}">Read more</a>`;
@@ -26,11 +26,20 @@ export function buildDefinitionText(definition: UdDefinition, limit = messageCha
   const definitionBudget = available - Math.min(definition.formattedExample.length, half);
   const exampleBudget    = available - Math.min(definition.formattedDefinition.length, half);
 
-  return format(definitionTemplate, {
+  return render({
     ...definition,
     formattedDefinition: truncateHtml(definition.formattedDefinition, definitionBudget, `...${readMore}`),
     formattedExample: truncateHtml(definition.formattedExample, exampleBudget, `...${readMore}`),
   });
+}
+
+/** Fills in the template, without the example section if there is no example. */
+function render(data: Pick<UdDefinition, "formattedDefinition" | "formattedExample">): string {
+  const hasExample = data.formattedExample.replace(/<[^>]*>/g, "").trim() !== "";
+  const template = hasExample
+    ? definitionTemplate
+    : definitionTemplate.slice(0, definitionTemplate.indexOf("📌")).trimEnd();
+  return format(template, data);
 }
 
 function readTemplate(name: string): string {
