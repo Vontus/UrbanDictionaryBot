@@ -371,7 +371,7 @@ export class UdBot {
       await this.client.sendMessage(message.chat.id, "La revisión se hace en mi chat privado");
       return;
     }
-    await startReview(this.client, message);
+    await startReview(this.client, message.chat.id);
   }
 
   async handleStatsCommand(command: BotCommand): Promise<void> {

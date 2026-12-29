@@ -48,17 +48,9 @@ function inOrder<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-/** Shows the word on screen again, or the next one. `message` is the command. */
-export function startReview(client: TelegramClient, message: Message): Promise<void> {
-  return inOrder(() => {
-    saveUserMessage(message);
-    return showNext(client, message.chat.id);
-  });
-}
-
-/** Deletes a message from the user along with the word on screen. */
-function saveUserMessage({ message_id }: Message): void {
-  saveReviewMessage(message_id, getWordInReview()?.defId ?? null);
+/** Shows the word on screen again, or the next one. */
+export function startReview(client: TelegramClient, chatId: number): Promise<void> {
+  return inOrder(() => showNext(client, chatId));
 }
 
 /** Replaces the screen with the next word, below `notice` if there is one. */
@@ -229,7 +221,8 @@ export async function handleReviewGif(client: TelegramClient, message: Message):
       );
       return;
     }
-    saveUserMessage(message);
+    // So that the GIF is deleted along with the word on screen.
+    saveReviewMessage(message.message_id, entry.defId);
     setGif(entry.defId, gif);
     await showWord(client, message.chat.id, getQueued(entry.defId) ?? entry);
   });

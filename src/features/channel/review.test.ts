@@ -45,7 +45,7 @@ const fromUser = (fields: object): Message => {
   screen.push(nextId);
   return { message_id: nextId++, chat: { id: CHAT }, ...fields } as unknown as Message;
 };
-const start = (): Promise<void> => startReview(client, fromUser({ text: "/review" }));
+const start = (): Promise<void> => startReview(client, CHAT);
 const sendGif = (fileId: string): Promise<boolean> =>
   handleReviewGif(client, fromUser({ animation: { file_id: fileId } }));
 const statusOf = (defId: number): string | undefined => getQueued(defId)?.status;
