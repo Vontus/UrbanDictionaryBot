@@ -94,4 +94,4 @@ src/
 
 ## Production dependencies
 
-Only 5 packages ship to the Pi (`npm ci --omit=dev`): `croner`, `debug`, `lz-string`, `parse5`, `zod`.
+Only 5 packages ship to production (`npm ci --omit=dev`): `croner`, `debug`, `lz-string`, `parse5`, `zod`.
