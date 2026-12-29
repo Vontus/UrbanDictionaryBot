@@ -320,6 +320,11 @@ export class UdBot {
   async handleAdminCommand(command: BotCommand): Promise<void> {
     try {
       switch (command.label) {
+        case "admin":
+          await this.client.sendMessage(command.message.chat.id, strings.commands.admin, {
+            parse_mode: "HTML",
+          });
+          break;
         case "stats":
           await this.handleStatsCommand(command);
           break;
