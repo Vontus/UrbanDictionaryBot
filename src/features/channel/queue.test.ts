@@ -8,6 +8,7 @@ import {
   getCandidates,
   listQueue,
   removeFromQueue,
+  saveVotes,
   setStatus,
 } from "./queue";
 import { saveSentChannelDef } from "./store";
@@ -135,5 +136,20 @@ describe("WOTD queue", () => {
     ]);
     const both = { defId: 1, word, date: "2027-01-01", expires: "2027-01-02" };
     expect((await addToQueue([both]))[0]).toContain("cannot have both");
+  });
+
+  it("saves votes with the batch or later, all or nothing", async () => {
+    expect(
+      await addToQueue([{ defId: 1, word, votes: { up: 5, down: 0 } }, { defId: 2, word }]),
+    ).toEqual([]);
+    const votes = (): unknown[] => listQueue().map((e) => [e.upvotes, e.downvotes]);
+    expect(votes()).toEqual([[5, 0], [null, null]]);
+    expect(saveVotes([{ defId: 2, up: 7, down: 1 }, { defId: 9, up: 1, down: 1 }])).toEqual([
+      "9: not in the queue",
+    ]);
+    expect(votes()).toEqual([[5, 0], [null, null]]);
+    expect(saveVotes([{ defId: 2, up: 7, down: 1 }])).toEqual([]);
+    expect(votes()).toEqual([[5, 0], [7, 1]]);
+    expect(saveVotes([{ defId: 2, up: -1, down: 1 }])).toHaveLength(1);
   });
 });

@@ -4,7 +4,7 @@ const getById = vi.hoisted(() => vi.fn());
 vi.mock("../definitions/api", () => ({ default: { getById } }));
 
 import { handleReviewButton, handleReviewGif, startReview } from "./review";
-import { addToQueue, getQueued, listQueue, setStatus } from "./queue";
+import { addToQueue, getQueued, listQueue, saveVotes, setStatus } from "./queue";
 import { queueReport, queueScreen, supplyWarning } from "./queue-report";
 import { saveSentChannelDef } from "./store";
 import { getDatabase } from "../../database";
@@ -250,6 +250,26 @@ describe("review order", () => {
     expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Wed 30 Dec");
     await press("approve:2");
     expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Thu 31 Dec");
+  });
+});
+
+describe("votes", () => {
+  it("are always in the review, but in the word only from 100 upvotes", async () => {
+    expect(saveVotes([{ defId: 1, up: 99, down: 3 }, { defId: 3, up: 100, down: 20 }])).toEqual([]);
+    setStatus(3, "approved");
+    await press("open:3");
+    expect(sent[0].text).toMatch(/👍 100 · 👎 20\n\n#WordOfTheDay$/);
+    expect(last()).toContain("👍 100 · 👎 20");
+    sent = [];
+    setStatus(1, "approved");
+    await press("open:1");
+    expect(sent[0].text).not.toContain("👍");
+    expect(last()).toContain("👍 99 · 👎 3");
+  });
+
+  it("are left out when unknown", async () => {
+    await start();
+    expect(sent.map(({ text }) => text).join()).not.toContain("👍");
   });
 });
 

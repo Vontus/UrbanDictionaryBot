@@ -10,7 +10,7 @@ import type {
   Message,
 } from "../../shared/telegram/types";
 import { nextPostDate } from ".";
-import { dayLabel, occasionLabel } from "./labels";
+import { dayLabel, occasionLabel, votesLabel } from "./labels";
 import { nextToReview, planDays } from "./plan";
 import { queueScreen } from "./queue-report";
 import { Action, parseReviewButton, reviewButton } from "./review-button";
@@ -113,7 +113,7 @@ async function showWord(
 
   await replaceScreen(client, chatId, async () => {
     const remember = ({ message_id }: Message): void => saveReviewMessage(message_id, defId);
-    remember(await sendWordText(client, chatId, def));
+    remember(await sendWordText(client, chatId, def, entry));
     let gifError = "";
     if (gif != null) {
       try {
@@ -175,6 +175,7 @@ function backButton(): InlineKeyboardMarkup["inline_keyboard"] {
 function controlText(entry: QueuedWotd): string {
   const { defId, gif } = entry;
   const lines = [title(entry)];
+  if (entry.upvotes != null) lines.push(votesLabel(entry));
   if (entry.status === "approved") lines.push("✅ Already approved");
   const options = optionsOf(entry);
   if (entry.status === "pending" && options.length > 1) {

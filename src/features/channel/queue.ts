@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { getDatabase } from "../../database";
 import UrbanApi from "../definitions/api";
@@ -16,6 +17,9 @@ export interface QueuedWotd {
   occasion: string | null;
   /** A link, or the Telegram file id of a GIF sent to this bot. */
   gif: string | null;
+  /** Votes on UD when they were last read, or null if they never were. */
+  upvotes: number | null;
+  downvotes: number | null;
   status: Status;
 }
 
@@ -27,6 +31,13 @@ const dateSchema = z
   .refine((date) => parseDate(date) != null, "must be a real date as YYYY-MM-DD")
   .nullish()
   .transform((date) => date ?? null);
+
+const countSchema = z.number().int().nonnegative();
+const votesSchema = z.object({ up: countSchema, down: countSchema }).strict();
+
+const votesListSchema = z
+  .array(votesSchema.extend({ defId: z.number().int().positive() }).strict())
+  .min(1);
 
 const batchSchema = z
   .array(
@@ -45,6 +56,7 @@ const batchSchema = z
           .regex(/^https:\/\/\S+$/, "must be an https link")
           .nullish()
           .transform((gif) => gif ?? null),
+        votes: votesSchema.nullish(),
       })
       // Rejects typos such as "dates", which would post the word on any day.
       .strict()
@@ -55,7 +67,8 @@ const batchSchema = z
   .min(1);
 
 const SELECT_UNSENT = `
-  SELECT def_id AS defId, word, date, expires, occasion, gif, status FROM wotd_queue
+  SELECT def_id AS defId, word, date, expires, occasion, gif, upvotes, downvotes, status
+  FROM wotd_queue
   WHERE def_id NOT IN (SELECT def_id FROM sent_defs)
 `;
 
@@ -104,9 +117,7 @@ export function getQueued(defId: number): QueuedWotd | undefined {
 export function setStatus(defId: number, status: Exclude<Status, "skipped">): boolean {
   const entry = getQueued(defId);
   if (entry === undefined || entry.status === status) return false;
-  const { db } = getDatabase();
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  inTransaction((db) => {
     db.prepare(
       `UPDATE wotd_queue SET status = ?, reviewed_at = CASE WHEN ? = 'pending' THEN NULL
          ELSE (SELECT COALESCE(MAX(reviewed_at), 0) + 1 FROM wotd_queue) END
@@ -123,11 +134,7 @@ export function setStatus(defId: number, status: Exclude<Status, "skipped">): bo
          AND NOT EXISTS (SELECT 1 FROM wotd_queue WHERE date = ? AND status = 'approved')`,
       ).run(entry.date, entry.date);
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  });
   return true;
 }
 
@@ -166,6 +173,41 @@ export function postpone(defId: number): void {
 /** Changes or removes the GIF of a word. */
 export function setGif(defId: number, gif: string | null): void {
   getDatabase().db.prepare("UPDATE wotd_queue SET gif = ? WHERE def_id = ?").run(gif, defId);
+}
+
+/**
+ * Saves the votes of words of the queue: a list of `{ defId, up, down }`. All or
+ * nothing: returns the problems found.
+ */
+export function saveVotes(input: unknown): string[] {
+  const parsed = votesListSchema.safeParse(input);
+  if (!parsed.success) return describeIssues(parsed.error);
+  const problems = parsed.data
+    .filter(({ defId }) => getQueued(defId) === undefined)
+    .map(({ defId }) => `${defId}: not in the queue`);
+  if (problems.length > 0) return problems;
+  inTransaction((db) => {
+    const update = db.prepare(
+      "UPDATE wotd_queue SET upvotes = ?, downvotes = ? WHERE def_id = ?",
+    );
+    for (const { defId, up, down } of parsed.data) update.run(up, down, defId);
+  });
+  return [];
+}
+
+const describeIssues = (error: z.ZodError): string[] =>
+  error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+
+function inTransaction(run: (db: DatabaseSync) => void): void {
+  const { db } = getDatabase();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    run(db);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 /** The last word approved or rejected, unless it has already been posted. */
@@ -214,9 +256,7 @@ export function removeFromQueue(defId: number): boolean {
  */
 export async function addToQueue(input: unknown): Promise<string[]> {
   const parsed = batchSchema.safeParse(input);
-  if (!parsed.success) {
-    return parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
-  }
+  if (!parsed.success) return describeIssues(parsed.error);
 
   const { db } = getDatabase();
   const isSent = db.prepare("SELECT 1 FROM sent_defs WHERE def_id = ?");
@@ -256,18 +296,23 @@ export async function addToQueue(input: unknown): Promise<string[]> {
   }
   if (problems.length > 0) return problems;
 
-  const insert = db.prepare(
-    "INSERT INTO wotd_queue (def_id, word, date, expires, occasion, gif) VALUES (?, ?, ?, ?, ?, ?)",
-  );
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    for (const { defId, word, date, expires, occasion, gif } of parsed.data) {
-      insert.run(defId, word, date, expires, occasion, gif);
+  inTransaction(() => {
+    const insert = db.prepare(
+      `INSERT INTO wotd_queue (def_id, word, date, expires, occasion, gif, upvotes, downvotes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const { defId, word, date, expires, occasion, gif, votes } of parsed.data) {
+      insert.run(
+        defId,
+        word,
+        date,
+        expires,
+        occasion,
+        gif,
+        votes?.up ?? null,
+        votes?.down ?? null,
+      );
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
+  });
   return [];
 }
