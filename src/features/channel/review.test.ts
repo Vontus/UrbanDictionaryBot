@@ -16,17 +16,20 @@ const CHAT = 99;
 let nextId = 1;
 /** Everything sent to the chat, as "text" or "GIF <gif>". */
 let sent: { id: number; text: string }[];
+/** Ids of the messages still in the chat. */
+let screen: number[];
 const send = async (_chat: unknown, text: string): Promise<{ message_id: number }> => {
   sent.push({ id: nextId, text });
+  screen.push(nextId);
   return { message_id: nextId++ };
 };
 const sendDocument = vi.fn();
-const editMessageText = vi.fn();
+const deleteMessages = vi.fn();
 const answerCallbackQuery = vi.fn();
 const client = {
   sendMessage: send,
   sendDocument,
-  editMessageText,
+  deleteMessages,
   answerCallbackQuery,
 } as unknown as TelegramClient;
 
@@ -37,12 +40,14 @@ const press = (data: string): Promise<void> =>
     data: `wotd:${data}`,
     message: { message_id: 1, chat: { id: CHAT } },
   } as unknown as CallbackQuery);
-const sendGif = (fileId: string, replyTo?: number): Promise<boolean> =>
-  handleReviewGif(client, {
-    chat: { id: CHAT },
-    animation: { file_id: fileId },
-    ...(replyTo != null && { reply_to_message: { message_id: replyTo } }),
-  } as unknown as Message);
+/** A message from the user, which also takes up space in the chat. */
+const fromUser = (fields: object): Message => {
+  screen.push(nextId);
+  return { message_id: nextId++, chat: { id: CHAT }, ...fields } as unknown as Message;
+};
+const start = (): Promise<void> => startReview(client, fromUser({ text: "/review" }));
+const sendGif = (fileId: string): Promise<boolean> =>
+  handleReviewGif(client, fromUser({ animation: { file_id: fileId } }));
 const statusOf = (defId: number): string | undefined => getQueued(defId)?.status;
 
 const date = "2027-02-14";
@@ -54,8 +59,12 @@ beforeEach(async () => {
     "DELETE FROM wotd_queue; DELETE FROM sent_defs; DELETE FROM wotd_review_messages",
   );
   sent = [];
+  screen = [];
   vi.resetAllMocks();
   sendDocument.mockImplementation((chat, gif: string) => send(chat, `GIF ${gif}`));
+  deleteMessages.mockImplementation(async (_chat, ids: number[]) => {
+    screen = screen.filter((id) => !ids.includes(id));
+  });
   getById.mockImplementation(
     async (defid: number) => new UdDefinition({ defid, word: `w${defid}`, definition: "d", example: "e" }),
   );
@@ -74,13 +83,13 @@ afterEach(() => {
 
 describe("WOTD review", () => {
   it("goes through the special days first, then the rest, skipping spare options", async () => {
-    await startReview(client, CHAT);
+    await start();
     expect(sent[0].text).toContain("#WordOfTheDay");
     expect(last()).toContain("<b>w3</b>\n⭐ Día especial: dom, 14 feb · San Valentín\nOpción 1 de 2");
 
     await press("reject:3");
     expect(last()).toContain("Opción 2 de 2");
-    await press("undo:3");
+    await press("back:3");
     await press("approve:3");
     expect(statusOf(4)).toBe("skipped");
 
@@ -98,23 +107,66 @@ describe("WOTD review", () => {
   });
 
   it("warns when every option for a date has been rejected", async () => {
-    await startReview(client, CHAT);
+    await start();
     await press("reject:3");
     await press("reject:4");
     expect(sent.some(({ text }) => text.includes("San Valentín se queda sin palabra"))).toBe(true);
     expect(last()).toContain("<b>w1</b>");
   });
 
-  it("ignores a second tap on the same button", async () => {
-    await startReview(client, CHAT);
+  it("keeps only the word on screen in the chat", async () => {
+    await start();
+    expect(screen).toHaveLength(2);
+    await sendGif("file-1");
+    expect(screen).toEqual(sent.slice(-3).map(({ id }) => id));
     await press("approve:3");
-    const count = sent.length;
+    expect(screen).toEqual(sent.slice(-3).map(({ id }) => id));
+    await press("reject:1");
+    await press("reject:2");
+    expect(screen).toEqual([sent[sent.length - 1].id]);
+    await start();
+    expect(screen).toHaveLength(1);
+  });
+
+  it("keeps the old messages if the next word cannot be shown, and /review goes on", async () => {
+    await start();
+    const before = screen;
+    getById.mockRejectedValueOnce(new Error("UD down"));
+    await expect(press("approve:3")).rejects.toThrow("UD down");
+    expect(screen).toEqual(before);
+    await start();
+    expect(last()).toContain("<b>w1</b>");
+    expect(screen).toHaveLength(3);
+  });
+
+  it("goes on when old messages cannot be deleted", async () => {
+    await start();
+    deleteMessages.mockRejectedValue(new Error("message can't be deleted"));
     await press("approve:3");
-    expect(sent).toHaveLength(count);
+    expect(last()).toContain("<b>w1</b>");
+  });
+
+  it("ignores quick extra taps", async () => {
+    await start();
+    await Promise.all([press("approve:3"), press("approve:3"), press("reject:3")]);
+    expect(statusOf(3)).toBe("approved");
+    expect(last()).toContain("<b>w1</b>");
+    expect(screen).toHaveLength(3);
+  });
+
+  it("goes back through the decisions, one by one", async () => {
+    await start();
+    await press("approve:3");
+    await press("reject:1");
+    await press("back:1");
+    expect(last()).toContain("<b>w1</b>");
+    await press("back:3");
+    expect(last()).toContain("<b>w3</b>");
+    expect([1, 2, 3, 4].map(statusOf)).toEqual(Array(4).fill("pending"));
   });
 
   it("puts a GIF on the word on screen and shows it again", async () => {
-    await startReview(client, CHAT);
+    await start();
     expect(await sendGif("file-1")).toBe(true);
     expect(getQueued(3)?.gif).toBe("file-1");
     expect(sent.slice(-2)[0].text).toBe("GIF file-1");
@@ -122,40 +174,19 @@ describe("WOTD review", () => {
     expect(getQueued(3)?.gif).toBeNull();
   });
 
-  it("puts a GIF sent as a reply on that word, which must be approved again", async () => {
-    await startReview(client, CHAT);
-    const firstMessage = sent[0].id;
-    await press("approve:3");
-    await sendGif("file-2", firstMessage);
-    expect(getQueued(3)).toMatchObject({ gif: "file-2", status: "pending" });
-    expect(getQueued(1)?.gif).toBe("https://example.com/1.gif");
-
-    await press("approve:3");
-    expect(last()).toContain("<b>w1</b>");
-  });
-
-  it("does not send the word on screen again after changing an earlier one", async () => {
-    await startReview(client, CHAT);
-    await press("approve:3");
-    const count = sent.length;
-    await press("reject:4");
-    expect(sent).toHaveLength(count);
-  });
-
   it("changes nothing when there is no word for the GIF or it was already posted", async () => {
     await sendGif("file-3");
     expect(last()).toContain("No hay ninguna palabra en revisión");
-    await startReview(client, CHAT);
-    const message = sent[1].id;
+    await start();
     await saveSentChannelDef({ defId: 3, word: "w3" } as UdDefinition);
-    await sendGif("file-3", message);
-    expect(last()).toContain("ya se publicó");
+    await sendGif("file-3");
+    expect(last()).toContain("No hay ninguna palabra en revisión");
     expect(listQueue().some(({ gif }) => gif === "file-3")).toBe(false);
   });
 
   it("uses links to a GIF only, leaving other text for the dictionary", async () => {
-    await startReview(client, CHAT);
-    const text = (value: string): Message => ({ chat: { id: CHAT }, text: value }) as Message;
+    await start();
+    const text = (value: string): Message => fromUser({ text: value });
     expect(await handleReviewGif(client, text("yeet"))).toBe(false);
     expect(await handleReviewGif(client, text("https://example.com/a"))).toBe(false);
     expect(await handleReviewGif(client, text("https://example.com/a.gif?x=1"))).toBe(true);
@@ -166,7 +197,7 @@ describe("WOTD review", () => {
     getById.mockResolvedValueOnce(undefined);
     sendDocument.mockRejectedValue(new Error("wrong file"));
     setStatus(4, "rejected");
-    await startReview(client, CHAT);
+    await start();
     expect(getQueued(3)).toBeUndefined();
     expect(last()).toContain("El GIF no funciona: wrong file");
   });

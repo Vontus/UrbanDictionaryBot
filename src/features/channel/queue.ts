@@ -97,7 +97,11 @@ export function setStatus(defId: number, status: Exclude<Status, "skipped">): bo
   const { db } = getDatabase();
   db.exec("BEGIN IMMEDIATE");
   try {
-    db.prepare("UPDATE wotd_queue SET status = ? WHERE def_id = ?").run(status, defId);
+    db.prepare(
+      `UPDATE wotd_queue SET status = ?, reviewed_at = CASE WHEN ? = 'pending' THEN NULL
+         ELSE (SELECT COALESCE(MAX(reviewed_at), 0) + 1 FROM wotd_queue) END
+       WHERE def_id = ?`,
+    ).run(status, status, defId);
     if (entry.date != null && status === "approved") {
       db.prepare(
         `UPDATE wotd_queue SET status = 'skipped'
@@ -123,26 +127,34 @@ export function setGif(defId: number, gif: string | null): void {
   setStatus(defId, "pending");
 }
 
-export function saveReviewMessage(messageId: number, defId: number): void {
-  getDatabase()
-    .db.prepare("INSERT OR REPLACE INTO wotd_review_messages (message_id, def_id) VALUES (?, ?)")
-    .run(messageId, defId);
+/** The last word approved or rejected, unless it has already been posted. */
+export function getLastReviewed(): QueuedWotd | undefined {
+  return select("AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1")[0];
 }
 
-/** The word a review message is about, even if it has already been posted. */
-export function getReviewedDefId(messageId: number): number | undefined {
-  const row = getDatabase()
-    .db.prepare("SELECT def_id AS defId FROM wotd_review_messages WHERE message_id = ?")
-    .get(messageId);
-  return row?.defId as number | undefined;
+/** Records a message on screen. `defId` is null if it is not about a word. */
+export function saveReviewMessage(messageId: number, defId: number | null): void {
+  getDatabase()
+    .db.prepare("INSERT OR REPLACE INTO wotd_review_messages (message_id, def_id) VALUES (?, ?)")
+    .run(messageId, defId ?? 0);
+}
+
+export function getReviewMessages(): number[] {
+  return getDatabase()
+    .db.prepare("SELECT message_id AS id FROM wotd_review_messages ORDER BY message_id")
+    .all()
+    .map(({ id }) => id as number);
+}
+
+export function forgetReviewMessages(messageIds: number[]): void {
+  const forget = getDatabase().db.prepare("DELETE FROM wotd_review_messages WHERE message_id = ?");
+  for (const id of messageIds) forget.run(id);
 }
 
 /** The word on screen: the last one shown, if it is still pending. */
 export function getWordInReview(): QueuedWotd | undefined {
   const row = getDatabase()
-    .db.prepare(
-      "SELECT def_id AS defId FROM wotd_review_messages ORDER BY message_id DESC LIMIT 1",
-    )
+    .db.prepare("SELECT def_id AS defId FROM wotd_review_messages ORDER BY message_id DESC LIMIT 1")
     .get();
   return row != null ? listPending().find(({ defId }) => defId === row.defId) : undefined;
 }

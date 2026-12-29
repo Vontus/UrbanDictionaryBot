@@ -6,8 +6,10 @@ import type { TelegramClient } from "../../shared/telegram/client";
 import type { CallbackQuery, InlineKeyboardMarkup, Message } from "../../shared/telegram/types";
 import { dayLabel, occasionLabel } from "./labels";
 import {
+  forgetReviewMessages,
+  getLastReviewed,
   getQueued,
-  getReviewedDefId,
+  getReviewMessages,
   getWordInReview,
   listPending,
   listQueue,
@@ -21,7 +23,7 @@ import { sendWordText } from "./sender";
 
 /** Never found in definition buttons, whose data is base64. */
 const PREFIX = "wotd:";
-type Action = "approve" | "reject" | "nogif" | "undo";
+type Action = "approve" | "reject" | "nogif" | "back";
 
 // Other links are searched on UD, like any text.
 const GIF_LINK = /^https:\/\/\S+\.(gif|mp4)(\?\S*)?$/i;
@@ -38,51 +40,111 @@ const button = (
 export const isReviewButton = (data: string | undefined): boolean =>
   data?.startsWith(PREFIX) ?? false;
 
-/** Shows the word on screen again, or the next one to review. */
-export async function startReview(client: TelegramClient, chatId: number): Promise<void> {
-  const entry = getWordInReview() ?? listPending()[0];
-  if (entry === undefined) {
-    await client.sendMessage(chatId, "✅ No queda nada por revisar. Mira las próximas con /queue");
-    return;
-  }
-  await showWord(client, chatId, entry);
+// One at a time, so that quick taps cannot mix the messages of two words.
+let queue: Promise<unknown> = Promise.resolve();
+function inOrder<T>(task: () => Promise<T>): Promise<T> {
+  const result = queue.then(task);
+  queue = result.catch(() => undefined);
+  return result;
 }
 
-/** Sends the word as it would look in the channel, then the buttons. */
-async function showWord(client: TelegramClient, chatId: number, entry: QueuedWotd): Promise<void> {
-  const { defId, word, gif } = entry;
-  const remember = ({ message_id }: Message): void => saveReviewMessage(message_id, defId);
+/** Shows the word on screen again, or the next one. `message` is the command. */
+export function startReview(client: TelegramClient, message: Message): Promise<void> {
+  return inOrder(() => {
+    saveUserMessage(message);
+    return showNext(client, message.chat.id);
+  });
+}
 
+/** Deletes a message from the user along with the word on screen. */
+function saveUserMessage({ message_id }: Message): void {
+  saveReviewMessage(message_id, getWordInReview()?.defId ?? null);
+}
+
+/** Replaces the screen with the next word, below `notice` if there is one. */
+async function showNext(client: TelegramClient, chatId: number, notice = ""): Promise<void> {
+  const entry = getWordInReview() ?? listPending()[0];
+  if (entry !== undefined) {
+    await showWord(client, chatId, entry, notice);
+    return;
+  }
+  await replaceScreen(client, chatId, async () => {
+    const { message_id } = await client.sendMessage(
+      chatId,
+      `${notice}✅ No queda nada por revisar. Mira las próximas con /queue`,
+      { parse_mode: "HTML", reply_markup: { inline_keyboard: backButton() } },
+    );
+    saveReviewMessage(message_id, null);
+  });
+}
+
+/** Sends the new messages and only then deletes the old ones, in case it fails. */
+async function replaceScreen(
+  client: TelegramClient,
+  chatId: number,
+  send: () => Promise<void>,
+): Promise<void> {
+  const old = getReviewMessages();
+  await send();
+  forgetReviewMessages(old);
+  // Telegram takes up to 100 at once.
+  for (let i = 0; i < old.length; i += 100) {
+    try {
+      await client.deleteMessages(chatId, old.slice(i, i + 100));
+    } catch (error) {
+      // They stay in the chat, for example if they are more than 48 hours old.
+      logger.warn("Could not delete review messages: %s", describeError(error));
+    }
+  }
+}
+
+/** Shows the word as it would look in the channel, then the buttons. */
+async function showWord(
+  client: TelegramClient,
+  chatId: number,
+  entry: QueuedWotd,
+  notice = "",
+): Promise<void> {
+  const { defId, word, gif } = entry;
   const def = await UrbanApi.getById(defId);
   if (def === undefined) {
     removeFromQueue(defId);
-    await client.sendMessage(chatId, `«${word}» ya no existe en UD, la quito de la cola`);
-    await startReview(client, chatId);
+    await showNext(client, chatId, `${notice}⚠️ «${encode(word)}» ya no existe en UD, la he quitado\n\n`);
     return;
   }
 
-  remember(await sendWordText(client, chatId, def));
-  let gifError = "";
-  if (gif != null) {
-    try {
-      remember(await client.sendDocument(chatId, gif));
-    } catch (error) {
-      logger.error("Review GIF failed:", error);
-      gifError = `\n⚠️ El GIF no funciona: ${encode(describeError(error))}`;
+  await replaceScreen(client, chatId, async () => {
+    const remember = ({ message_id }: Message): void => saveReviewMessage(message_id, defId);
+    remember(await sendWordText(client, chatId, def));
+    let gifError = "";
+    if (gif != null) {
+      try {
+        remember(await client.sendDocument(chatId, gif));
+      } catch (error) {
+        logger.error("Review GIF failed:", error);
+        gifError = `\n⚠️ El GIF no funciona: ${encode(describeError(error))}`;
+      }
     }
-  }
+    remember(
+      await client.sendMessage(chatId, notice + controlText(entry) + gifError, {
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [button("✅ Aceptar", "approve", entry), button("❌ Rechazar", "reject", entry)],
+            ...(gif != null ? [[button("🎞 Quitar GIF", "nogif", entry)]] : []),
+            ...backButton(),
+          ],
+        },
+      }),
+    );
+  });
+}
 
-  remember(
-    await client.sendMessage(chatId, controlText(entry) + gifError, {
-      parse_mode: "HTML",
-      reply_markup: {
-        inline_keyboard: [
-          [button("✅ Aceptar", "approve", entry), button("❌ Rechazar", "reject", entry)],
-          ...(gif != null ? [[button("🎞 Quitar GIF", "nogif", entry)]] : []),
-        ],
-      },
-    }),
-  );
+function backButton(): InlineKeyboardMarkup["inline_keyboard"] {
+  const previous = getLastReviewed();
+  if (previous === undefined) return [];
+  const icon = previous.status === "approved" ? "✅" : "❌";
+  return [[button(`↩️ Volver a «${previous.word}» ${icon}`, "back", previous)]];
 }
 
 function controlText(entry: QueuedWotd): string {
@@ -109,91 +171,67 @@ function title(entry: QueuedWotd): string {
 }
 
 /** Handles a button, which must come from the admin. */
-export async function handleReviewButton(
+export function handleReviewButton(client: TelegramClient, query: CallbackQuery): Promise<void> {
+  return inOrder(() => pressButton(client, query));
+}
+
+async function pressButton(
   client: TelegramClient,
   { id, data, message }: CallbackQuery,
 ): Promise<void> {
   const [action, defId] = (data ?? "").slice(PREFIX.length).split(":");
-  const entry = getQueued(Number(defId));
-  if (entry === undefined || message == null) {
-    await client.answerCallbackQuery(id, { text: "Ya se publicó o no está en la cola" });
+  // Also ignores a second tap, as the word is no longer the one on screen.
+  const entry = action === "back" ? getLastReviewed() : getWordInReview();
+  if (entry?.defId !== Number(defId) || message == null) {
+    await client.answerCallbackQuery(id, { text: "Ese botón ya no vale. Sigue con /review" });
     return;
   }
+  await client.answerCallbackQuery(id);
   const chatId = message.chat.id;
-  const onScreen = getWordInReview();
-  const editControl = async (result: string, buttons: InlineKeyboardMarkup["inline_keyboard"]) => {
-    try {
-      await client.editMessageText(`${title(entry)}\n\n${result}`, {
-        chat_id: chatId,
-        message_id: message.message_id,
-        parse_mode: "HTML",
-        reply_markup: { inline_keyboard: buttons },
-      });
-    } catch (error) {
-      // The decision is already saved, so go on with the review.
-      logger.warn("Could not edit the review message: %s", describeError(error));
-    }
-  };
 
-  if (action === "nogif" || action === "undo") {
+  if (action === "nogif" || action === "back") {
     if (action === "nogif") setGif(entry.defId, null);
     else setStatus(entry.defId, "pending");
-    await client.answerCallbackQuery(id);
-    await editControl("⬇️ Sigue abajo", []);
     await showWord(client, chatId, getQueued(entry.defId) ?? entry);
     return;
   }
 
-  const approved = action === "approve";
-  const changed = setStatus(entry.defId, approved ? "approved" : "rejected");
-  await client.answerCallbackQuery(id);
-  // A second tap on the same button.
-  if (!changed) return;
-  await editControl(approved ? "✅ Aceptada" : "❌ Rechazada", [
-    [button("↩️ Deshacer", "undo", entry)],
-  ]);
-
+  setStatus(entry.defId, action === "approve" ? "approved" : "rejected");
   const { date } = entry;
   const isCovered = ({ status }: QueuedWotd): boolean =>
     status === "approved" || status === "pending";
-  if (date != null && !listQueue().some((other) => other.date === date && isCovered(other))) {
-    await client.sendMessage(
-      chatId,
-      `⚠️ ${dayLabel(date)}${occasionLabel(entry)} se queda sin palabra especial`,
-      { parse_mode: "HTML" },
-    );
-  }
-
-  // After changing an earlier word, the one on screen is still waiting.
-  if (onScreen !== undefined && getWordInReview()?.defId === onScreen.defId) return;
-  await startReview(client, chatId);
+  const isLost =
+    date != null && !listQueue().some((other) => other.date === date && isCovered(other));
+  await showNext(
+    client,
+    chatId,
+    isLost
+      ? `⚠️ ${dayLabel(date)}${occasionLabel(entry)} se queda sin palabra especial\n\n`
+      : "",
+  );
 }
 
 /**
- * Uses a GIF, or a link to one, for the word it replies to or else the one on
- * screen. False if the message has nothing to do with the review.
+ * Uses a GIF, or a link to one, for the word on screen. False if the message has
+ * nothing to do with the review.
  */
 export async function handleReviewGif(client: TelegramClient, message: Message): Promise<boolean> {
   const link = message.text != null && GIF_LINK.test(message.text) ? message.text : undefined;
   const gif = message.animation?.file_id ?? link;
   if (gif === undefined) return false;
 
-  const repliedTo =
-    message.reply_to_message != null
-      ? getReviewedDefId(message.reply_to_message.message_id)
-      : undefined;
-  const chatId = message.chat.id;
-  const entry = repliedTo !== undefined ? getQueued(repliedTo) : getWordInReview();
-  if (entry === undefined) {
-    await client.sendMessage(
-      chatId,
-      repliedTo !== undefined
-        ? "Esa palabra ya se publicó o no está en la cola, no he cambiado nada"
-        : "No hay ninguna palabra en revisión. Empieza con /review, o responde a una anterior",
-    );
-    return true;
-  }
-  setGif(entry.defId, gif);
-  await showWord(client, chatId, getQueued(entry.defId) ?? entry);
+  await inOrder(async () => {
+    const entry = getWordInReview();
+    if (entry === undefined) {
+      await client.sendMessage(
+        message.chat.id,
+        "No hay ninguna palabra en revisión. Empieza con /review",
+      );
+      return;
+    }
+    saveUserMessage(message);
+    setGif(entry.defId, gif);
+    await showWord(client, message.chat.id, getQueued(entry.defId) ?? entry);
+  });
   return true;
 }

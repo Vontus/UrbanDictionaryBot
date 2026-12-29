@@ -210,7 +210,15 @@ export class UdBot {
 
     if (isReviewButton(callbackQuery.data)) {
       if (isAdmin(callbackQuery.from.id)) {
-        await handleReviewButton(this.client, callbackQuery);
+        try {
+          await handleReviewButton(this.client, callbackQuery);
+        } catch (error) {
+          await this.handleError(error as Error);
+          await this.client.sendMessage(
+            callbackQuery.message.chat.id,
+            "Algo ha fallado. Sigue con /review",
+          );
+        }
       } else {
         await this.client.answerCallbackQuery(callbackQuery.id, {
           text: strings.commands.stats.onlyAdmin,
@@ -363,7 +371,7 @@ export class UdBot {
       await this.client.sendMessage(message.chat.id, "La revisión se hace en mi chat privado");
       return;
     }
-    await startReview(this.client, message.chat.id);
+    await startReview(this.client, message);
   }
 
   async handleStatsCommand(command: BotCommand): Promise<void> {
