@@ -13,5 +13,5 @@ export function dayLabel(date: string): string {
 export const occasionLabel = ({ occasion }: QueuedWotd): string =>
   occasion != null ? ` · ${encode(occasion)}` : "";
 
-export const votesLabel = (entry?: QueuedWotd): string =>
-  `👍 ${entry?.upvotes ?? 0} · 👎 ${entry?.downvotes ?? 0}`;
+export const votesLabel = (entry: QueuedWotd): string =>
+  `👍 ${entry.upvotes ?? 0} · 👎 ${entry.downvotes ?? 0}`;

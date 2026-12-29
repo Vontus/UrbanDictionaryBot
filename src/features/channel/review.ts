@@ -183,7 +183,7 @@ async function showWord(
   await replaceScreen(client, chatId, async () => {
     await askReason(client, chatId, rejected);
     const remember = ({ message_id }: Message): void => saveReviewMessage(message_id, defId);
-    remember(await sendWordText(client, chatId, def, entry));
+    remember(await sendWordText(client, chatId, def));
     let gifError = "";
     if (gif != null) {
       try {

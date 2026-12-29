@@ -4,7 +4,6 @@ import UrbanApi from "../definitions/api";
 import { UdDefinition } from "../definitions/definition";
 import { getShortestUnsentDef, saveSentChannelDef } from "./store";
 import { getCandidates, QueuedWotd, removeFromQueue } from "./queue";
-import { votesLabel } from "./labels";
 import templates from "../definitions/templates";
 import logger from "../../logger";
 import { logChatId } from "../../config";
@@ -12,9 +11,6 @@ import { describeError, withRetry } from "../../shared/retry";
 import { notifyLogChat } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
 import type { Message } from "../../shared/telegram/types";
-
-/** With fewer upvotes, a definition is posted without its votes. */
-const MIN_UPVOTES = 100;
 
 /**
  * Sends the WOTD for `date` (YYYY-MM-DD) to `chatId`. Rejects if the message
@@ -44,7 +40,7 @@ export async function sendWord(
   }
 
   logger.info(`sending wotd '${defToSend.word}' to ${chatId}`);
-  await withRetry("WOTD message", () => sendWordText(client, chatId, defToSend, queued?.entry));
+  await withRetry("WOTD message", () => sendWordText(client, chatId, defToSend));
 
   // Only mark the word as sent once Telegram has confirmed the message.
   if (saveWotd) {
@@ -71,10 +67,8 @@ export function sendWordText(
   client: TelegramClient,
   chatId: number | string,
   def: UdDefinition,
-  entry?: QueuedWotd,
 ): Promise<Message> {
-  const votes = (entry?.upvotes ?? 0) >= MIN_UPVOTES ? `${votesLabel(entry)}\n\n` : "";
-  const text = `${templates.definition(def)}\n\n${votes}#WordOfTheDay`;
+  const text = `${templates.definition(def)}\n\n#WordOfTheDay`;
   return client.sendMessage(chatId, text, { parse_mode: "HTML", disable_web_page_preview: true });
 }
 
