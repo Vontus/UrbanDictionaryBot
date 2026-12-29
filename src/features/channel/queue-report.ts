@@ -1,38 +1,11 @@
 import encode from "../definitions/encoder";
-import { addDays, formatDate } from "../stats/date";
 import { dayLabel, occasionLabel } from "./labels";
+import { planDays, PlannedDay, plusDays } from "./plan";
 import { listPending, listQueue, QueuedWotd } from "./queue";
 
 // Keeps the message well under Telegram's limit.
 const MAX_DAYS = 60;
 const WARNING_DAYS = 7;
-
-interface PlannedDay {
-  date: string;
-  /** Undefined if the word will be one of UD's picks. */
-  entry: QueuedWotd | undefined;
-}
-
-const plusDays = (date: string, days: number): string =>
-  formatDate(addDays(new Date(`${date}T00:00:00`), days));
-
-/** The approved words day by day, from `from` until there are none left. */
-function planDays(from: string): PlannedDay[] {
-  const approved = listQueue().filter(({ status }) => status === "approved");
-  const undated = approved.filter(({ date }) => date == null);
-  const dated = new Map(
-    approved.flatMap((entry) =>
-      entry.date != null && entry.date >= from ? [[entry.date, entry]] : [],
-    ),
-  );
-  const days: PlannedDay[] = [];
-  while (undated.length + dated.size > 0) {
-    const date = plusDays(from, days.length);
-    days.push({ date, entry: dated.get(date) ?? undated.shift() });
-    dated.delete(date);
-  }
-  return days;
-}
 
 /** The last day before the first one left to UD, and the last special day. */
 function getLimits(days: PlannedDay[]): { covered?: string; special?: string } {
@@ -65,7 +38,7 @@ export function supplyWarning(from: string): string | null {
     );
   }
   if (lines.length === 0) return null;
-  const pending = listPending().length;
+  const pending = listPending(from).length;
   lines.push(pending > 0 ? `📝 ${pending} waiting for your /review` : "📝 Time for a new batch");
   return lines.join("\n");
 }
@@ -104,7 +77,7 @@ export function queueReport(from: string): string {
     }
   }
 
-  const pending = listPending().length;
+  const pending = listPending(from).length;
   lines.push("", pending > 0 ? `📝 ${pending} to review: /review` : "📝 Nothing to review");
   lines.push("<i>⭐ special day · 🎞 has a GIF</i>");
   return lines.join("\n");

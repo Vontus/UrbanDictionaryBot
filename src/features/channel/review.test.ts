@@ -82,19 +82,25 @@ afterEach(() => {
 });
 
 describe("WOTD review", () => {
+  // The special day is today, so its options come first.
+  beforeEach(() => {
+    getDatabase().db.exec("UPDATE wotd_queue SET date = '2026-12-30' WHERE date IS NOT NULL");
+  });
+
   it("goes through the special days first, then the rest, skipping spare options", async () => {
     await start();
     expect(sent[0].text).toContain("#WordOfTheDay");
-    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Sun 14 Feb · Valentine's Day\nOption 1 of 2");
+    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Wed 30 Dec · Valentine's Day\nOption 1 of 2");
 
-    await press("reject:3");
+    await press("show:4");
+    expect(last()).toContain("<b>w4</b>");
     expect(last()).toContain("Option 2 of 2");
-    await press("back:3");
+    await press("show:3");
     await press("approve:3");
     expect(statusOf(4)).toBe("skipped");
 
     expect(sent.slice(-2)[0].text).toBe("GIF https://example.com/1.gif");
-    expect(last()).toContain("<b>w1</b>\n🔄 Any day\n2 left to review");
+    expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Thu 31 Dec\n2 left to review");
     await press("approve:1");
     await press("reject:2");
     expect(last()).toContain("Nothing left to review");
@@ -108,10 +114,12 @@ describe("WOTD review", () => {
 
   it("warns when every option for a date has been rejected", async () => {
     await start();
-    await press("reject:3");
-    await press("reject:4");
+    await press("none:3");
+    expect([statusOf(3), statusOf(4)]).toEqual(["rejected", "rejected"]);
     expect(sent.some(({ text }) => text.includes("Valentine's Day is left without"))).toBe(true);
     expect(last()).toContain("<b>w1</b>");
+    await press("back:3");
+    expect(last()).toContain("Option 1 of 2");
   });
 
   it("keeps only the word on screen in the chat", async () => {
@@ -200,6 +208,46 @@ describe("WOTD review", () => {
     await start();
     expect(getQueued(3)).toBeUndefined();
     expect(last()).toContain("The GIF does not work: wrong file");
+  });
+});
+
+describe("review order", () => {
+  it("covers the days in order, whatever the kind of word", async () => {
+    getDatabase().db.exec("UPDATE wotd_queue SET date = '2026-12-31' WHERE date IS NOT NULL");
+    await addToQueue([word(5)]);
+    await start();
+    expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Wed 30 Dec");
+    await press("approve:1");
+    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Thu 31 Dec");
+    await press("approve:3");
+    expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Fri 1 Jan");
+    await press("reject:2");
+    expect(last()).toContain("<b>w5</b>\n🔄 Any day · would go out on Fri 1 Jan");
+  });
+
+  it("skips the days left to UD when only later special days are pending", async () => {
+    setStatus(1, "rejected");
+    setStatus(2, "rejected");
+    await start();
+    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Sun 14 Feb");
+  });
+
+  it("goes to a more urgent day instead of resuming a later one", async () => {
+    setStatus(1, "approved");
+    setStatus(2, "approved");
+    await start();
+    expect(last()).toContain("<b>w3</b>");
+    setStatus(1, "pending");
+    await start();
+    expect(last()).toContain("<b>w1</b>");
+  });
+
+  it("leaves a word for later without rejecting it", async () => {
+    await start();
+    await press("later:1");
+    expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Wed 30 Dec");
+    await press("approve:2");
+    expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Thu 31 Dec");
   });
 });
 

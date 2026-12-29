@@ -4,7 +4,9 @@ import logger from "../../logger";
 import { describeError } from "../../shared/retry";
 import type { TelegramClient } from "../../shared/telegram/client";
 import type { CallbackQuery, InlineKeyboardMarkup, Message } from "../../shared/telegram/types";
+import { nextPostDate } from ".";
 import { dayLabel, occasionLabel } from "./labels";
+import { nextToReview, planDays } from "./plan";
 import {
   forgetReviewMessages,
   getLastReviewed,
@@ -13,17 +15,20 @@ import {
   getWordInReview,
   listPending,
   listQueue,
+  postpone,
   QueuedWotd,
+  rejectOptions,
   removeFromQueue,
   saveReviewMessage,
   setGif,
   setStatus,
+  undoDecision,
 } from "./queue";
 import { sendWordText } from "./sender";
 
 /** Never found in definition buttons, whose data is base64. */
 const PREFIX = "wotd:";
-type Action = "approve" | "reject" | "nogif" | "back";
+type Action = "approve" | "reject" | "none" | "later" | "show" | "nogif" | "back";
 
 // Other links are searched on UD, like any text.
 const GIF_LINK = /^https:\/\/\S+\.(gif|mp4)(\?\S*)?$/i;
@@ -55,7 +60,10 @@ export function startReview(client: TelegramClient, chatId: number): Promise<voi
 
 /** Replaces the screen with the next word, below `notice` if there is one. */
 async function showNext(client: TelegramClient, chatId: number, notice = ""): Promise<void> {
-  const entry = getWordInReview() ?? listPending()[0];
+  const next = nextToReview(nextPostDate());
+  // Stays on the same word, unless another day has become more urgent.
+  const onScreen = getWordInReview();
+  const entry = onScreen !== undefined && onScreen.date === next?.date ? onScreen : next;
   if (entry !== undefined) {
     await showWord(client, chatId, entry, notice);
     return;
@@ -122,7 +130,7 @@ async function showWord(
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [button("✅ Approve", "approve", entry), button("❌ Reject", "reject", entry)],
+            ...decisionButtons(entry),
             ...(gif != null ? [[button("🎞 Remove GIF", "nogif", entry)]] : []),
             ...backButton(),
           ],
@@ -132,33 +140,56 @@ async function showWord(
   });
 }
 
+/** The pending words for the same special day, itself included. */
+const optionsOf = ({ date }: QueuedWotd): QueuedWotd[] =>
+  date != null ? listPending(date).filter((other) => other.date === date) : [];
+
+function decisionButtons(entry: QueuedWotd): InlineKeyboardMarkup["inline_keyboard"] {
+  const options = optionsOf(entry);
+  if (options.length > 1) {
+    return [
+      options.map((option, i) =>
+        button(option.defId === entry.defId ? `· ${i + 1} ·` : `${i + 1}`, "show", option),
+      ),
+      [button("✅ Approve", "approve", entry), button("❌ None of these", "none", entry)],
+    ];
+  }
+  const rows = [[button("✅ Approve", "approve", entry), button("❌ Reject", "reject", entry)]];
+  if (entry.date == null && listPending().filter(({ date }) => date == null).length > 1) {
+    rows.push([button("⏭ Later", "later", entry)]);
+  }
+  return rows;
+}
+
 function backButton(): InlineKeyboardMarkup["inline_keyboard"] {
   const previous = getLastReviewed();
   if (previous === undefined) return [];
   const icon = previous.status === "approved" ? "✅" : "❌";
-  return [[button(`↩️ Back to “${previous.word}” ${icon}`, "back", previous)]];
+  const name = previous.date != null ? dayLabel(previous.date) : `“${previous.word}”`;
+  return [[button(`↩️ Back to ${name} ${icon}`, "back", previous)]];
 }
 
 function controlText(entry: QueuedWotd): string {
-  const { defId, date, gif } = entry;
+  const { defId, gif } = entry;
   const lines = [title(entry)];
-  if (date != null) {
-    const options = listQueue().filter((other) => other.date === date);
-    if (options.length > 1) {
-      const position = options.findIndex((other) => other.defId === defId) + 1;
-      lines.push(`Option ${position} of ${options.length} for that day`);
-    }
+  const options = optionsOf(entry);
+  if (options.length > 1) {
+    const position = options.findIndex((other) => other.defId === defId) + 1;
+    lines.push(`Option ${position} of ${options.length}: see them all before choosing`);
   }
-  lines.push(`${listPending().length} left to review`);
+  lines.push(`${listPending(nextPostDate()).length} left to review`);
   lines.push(`<i>Send me a GIF to ${gif != null ? "replace this one" : "add it"}</i>`);
   return lines.join("\n");
 }
 
 function title(entry: QueuedWotd): string {
-  const when =
-    entry.date != null
-      ? `⭐ Special day: ${dayLabel(entry.date)}${occasionLabel(entry)}`
-      : "🔄 Any day";
+  let when: string;
+  if (entry.date != null) {
+    when = `⭐ Special day: ${dayLabel(entry.date)}${occasionLabel(entry)}`;
+  } else {
+    const day = planDays(nextPostDate(), entry.defId).find((d) => d.entry?.defId === entry.defId);
+    when = `🔄 Any day${day !== undefined ? ` · would go out on ${dayLabel(day.date)}` : ""}`;
+  }
   return `<b>${encode(entry.word)}</b>\n${when}`;
 }
 
@@ -173,7 +204,11 @@ async function pressButton(
 ): Promise<void> {
   const [action, defId] = (data ?? "").slice(PREFIX.length).split(":");
   // Also ignores a second tap, as the word is no longer the one on screen.
-  const entry = action === "back" ? getLastReviewed() : getWordInReview();
+  const onScreen = getWordInReview();
+  let entry = action === "back" ? getLastReviewed() : onScreen;
+  if (action === "show" && onScreen !== undefined) {
+    entry = optionsOf(onScreen).find((option) => option.defId === Number(defId));
+  }
   if (entry?.defId !== Number(defId) || message == null) {
     await client.answerCallbackQuery(id, { text: "That button is out of date. Go on with /review" });
     return;
@@ -181,15 +216,23 @@ async function pressButton(
   await client.answerCallbackQuery(id);
   const chatId = message.chat.id;
 
-  if (action === "nogif" || action === "back") {
+  if (action === "show" && entry.defId === onScreen?.defId) return;
+  if (action === "nogif" || action === "back" || action === "show") {
     if (action === "nogif") setGif(entry.defId, null);
-    else setStatus(entry.defId, "pending");
+    if (action === "back") undoDecision(entry);
     await showWord(client, chatId, getQueued(entry.defId) ?? entry);
     return;
   }
 
-  setStatus(entry.defId, action === "approve" ? "approved" : "rejected");
   const { date } = entry;
+  if (action === "later") {
+    postpone(entry.defId);
+    const next = nextToReview(nextPostDate());
+    if (next !== undefined) await showWord(client, chatId, next);
+    return;
+  }
+  if (action === "none" && date != null) rejectOptions(date);
+  else setStatus(entry.defId, action === "approve" ? "approved" : "rejected");
   const isCovered = ({ status }: QueuedWotd): boolean =>
     status === "approved" || status === "pending";
   const isLost =

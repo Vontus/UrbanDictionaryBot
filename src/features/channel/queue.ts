@@ -69,11 +69,10 @@ export function listQueue(): QueuedWotd[] {
   return select("ORDER BY date IS NULL, date, id");
 }
 
-/** Words to review, dated ones first. Without those whose date has passed. */
-export function listPending(): QueuedWotd[] {
-  const today = formatDate(new Date());
+/** Words to review, dated ones first. Without those dated before `from`. */
+export function listPending(from = formatDate(new Date())): QueuedWotd[] {
   return listQueue().filter(
-    ({ status, date }) => status === "pending" && (date == null || date >= today),
+    ({ status, date }) => status === "pending" && (date == null || date >= from),
   );
 }
 
@@ -117,6 +116,38 @@ export function setStatus(defId: number, status: Exclude<Status, "skipped">): bo
   return true;
 }
 
+/** Rejects every pending option for a date, as a single decision. */
+export function rejectOptions(date: string): void {
+  getDatabase()
+    .db.prepare(
+      `UPDATE wotd_queue SET status = 'rejected',
+         reviewed_at = (SELECT COALESCE(MAX(reviewed_at), 0) + 1 FROM wotd_queue)
+       WHERE date = ? AND status = 'pending'`,
+    )
+    .run(date);
+}
+
+/** Makes the words of a decision pending again, with the options it skipped. */
+export function undoDecision(entry: QueuedWotd): void {
+  const { db } = getDatabase();
+  const others = db
+    .prepare(
+      `SELECT def_id AS defId FROM wotd_queue
+       WHERE reviewed_at = (SELECT reviewed_at FROM wotd_queue WHERE def_id = ?)`,
+    )
+    .all(entry.defId);
+  for (const { defId } of others) setStatus(defId as number, "pending");
+}
+
+/** Moves a word to the end of the queue. */
+export function postpone(defId: number): void {
+  getDatabase()
+    .db.prepare(
+      "UPDATE wotd_queue SET id = (SELECT MAX(id) + 1 FROM wotd_queue) WHERE def_id = ?",
+    )
+    .run(defId);
+}
+
 /** Changes or removes the GIF of a word, which has to be approved again. */
 export function setGif(defId: number, gif: string | null): void {
   getDatabase().db.prepare("UPDATE wotd_queue SET gif = ? WHERE def_id = ?").run(gif, defId);
@@ -125,7 +156,7 @@ export function setGif(defId: number, gif: string | null): void {
 
 /** The last word approved or rejected, unless it has already been posted. */
 export function getLastReviewed(): QueuedWotd | undefined {
-  return select("AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1")[0];
+  return select("AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC, id LIMIT 1")[0];
 }
 
 /** Records a message on screen. `defId` is null if it is not about a word. */
