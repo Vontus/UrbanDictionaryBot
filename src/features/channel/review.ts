@@ -3,16 +3,23 @@ import encode from "../definitions/encoder";
 import logger from "../../logger";
 import { describeError } from "../../shared/retry";
 import type { TelegramClient } from "../../shared/telegram/client";
-import type { CallbackQuery, InlineKeyboardMarkup, Message } from "../../shared/telegram/types";
+import type {
+  CallbackQuery,
+  InlineKeyboardButton,
+  InlineKeyboardMarkup,
+  Message,
+} from "../../shared/telegram/types";
 import { nextPostDate } from ".";
 import { dayLabel, occasionLabel } from "./labels";
 import { nextToReview, planDays } from "./plan";
+import { queueScreen } from "./queue-report";
+import { Action, parseReviewButton, reviewButton } from "./review-button";
 import {
   forgetReviewMessages,
   getLastReviewed,
   getQueued,
   getReviewMessages,
-  getWordInReview,
+  getWordOnScreen,
   listPending,
   listQueue,
   postpone,
@@ -26,24 +33,11 @@ import {
 } from "./queue";
 import { sendWordText } from "./sender";
 
-/** Never found in definition buttons, whose data is base64. */
-const PREFIX = "wotd:";
-type Action = "approve" | "reject" | "none" | "later" | "show" | "nogif" | "back";
-
 // Other links are searched on UD, like any text.
 const GIF_LINK = /^https:\/\/\S+\.(gif|mp4)(\?\S*)?$/i;
 
-const button = (
-  text: string,
-  action: Action,
-  { defId }: QueuedWotd,
-): InlineKeyboardMarkup["inline_keyboard"][0][0] => ({
-  text,
-  callback_data: `${PREFIX}${action}:${defId}`,
-});
-
-export const isReviewButton = (data: string | undefined): boolean =>
-  data?.startsWith(PREFIX) ?? false;
+const button = (text: string, action: Action, { defId }: QueuedWotd): InlineKeyboardButton =>
+  reviewButton(text, action, defId);
 
 // One at a time, so that quick taps cannot mix the messages of two words.
 let queue: Promise<unknown> = Promise.resolve();
@@ -62,8 +56,12 @@ export function startReview(client: TelegramClient, chatId: number): Promise<voi
 async function showNext(client: TelegramClient, chatId: number, notice = ""): Promise<void> {
   const next = nextToReview(nextPostDate());
   // Stays on the same word, unless another day has become more urgent.
-  const onScreen = getWordInReview();
-  const entry = onScreen !== undefined && onScreen.date === next?.date ? onScreen : next;
+  const onScreen = getWordOnScreen();
+  const isSameTurn =
+    onScreen?.status === "pending" &&
+    onScreen.date === next?.date &&
+    (onScreen.expires == null) === (next?.expires == null);
+  const entry = isSameTurn ? onScreen : next;
   if (entry !== undefined) {
     await showWord(client, chatId, entry, notice);
     return;
@@ -132,7 +130,7 @@ async function showWord(
           inline_keyboard: [
             ...decisionButtons(entry),
             ...(gif != null ? [[button("🎞 Remove GIF", "nogif", entry)]] : []),
-            ...backButton(),
+            ...(entry.status === "pending" ? backButton() : []),
           ],
         },
       }),
@@ -145,6 +143,9 @@ const optionsOf = ({ date }: QueuedWotd): QueuedWotd[] =>
   date != null ? listPending(date).filter((other) => other.date === date) : [];
 
 function decisionButtons(entry: QueuedWotd): InlineKeyboardMarkup["inline_keyboard"] {
+  if (entry.status === "approved") {
+    return [[button("✅ Keep it", "close", entry), button("🗑 Withdraw", "reject", entry)]];
+  }
   const options = optionsOf(entry);
   if (options.length > 1) {
     return [
@@ -155,7 +156,9 @@ function decisionButtons(entry: QueuedWotd): InlineKeyboardMarkup["inline_keyboa
     ];
   }
   const rows = [[button("✅ Approve", "approve", entry), button("❌ Reject", "reject", entry)]];
-  if (entry.date == null && listPending().filter(({ date }) => date == null).length > 1) {
+  const isSameKind = ({ date, expires }: QueuedWotd): boolean =>
+    date == null && (expires == null) === (entry.expires == null);
+  if (entry.date == null && listPending(nextPostDate()).filter(isSameKind).length > 1) {
     rows.push([button("⏭ Later", "later", entry)]);
   }
   return rows;
@@ -172,12 +175,15 @@ function backButton(): InlineKeyboardMarkup["inline_keyboard"] {
 function controlText(entry: QueuedWotd): string {
   const { defId, gif } = entry;
   const lines = [title(entry)];
+  if (entry.status === "approved") lines.push("✅ Already approved");
   const options = optionsOf(entry);
-  if (options.length > 1) {
+  if (entry.status === "pending" && options.length > 1) {
     const position = options.findIndex((other) => other.defId === defId) + 1;
     lines.push(`Option ${position} of ${options.length}: see them all before choosing`);
   }
-  lines.push(`${listPending(nextPostDate()).length} left to review`);
+  if (entry.status === "pending") {
+    lines.push(`${listPending(nextPostDate()).length} left to review`);
+  }
   lines.push(`<i>Send me a GIF to ${gif != null ? "replace this one" : "add it"}</i>`);
   return lines.join("\n");
 }
@@ -187,8 +193,11 @@ function title(entry: QueuedWotd): string {
   if (entry.date != null) {
     when = `⭐ Special day: ${dayLabel(entry.date)}${occasionLabel(entry)}`;
   } else {
+    const kind = entry.expires != null ? "📰 Current topic" : "🔄 Any day";
     const day = planDays(nextPostDate(), entry.defId).find((d) => d.entry?.defId === entry.defId);
-    when = `🔄 Any day${day !== undefined ? ` · would go out on ${dayLabel(day.date)}` : ""}`;
+    const verb = entry.status === "approved" ? "goes" : "would go";
+    const until = entry.expires != null ? `, valid until ${dayLabel(entry.expires)}` : "";
+    when = `${kind}${day !== undefined ? ` · ${verb} out on ${dayLabel(day.date)}` : ""}${until}`;
   }
   return `<b>${encode(entry.word)}</b>\n${when}`;
 }
@@ -202,14 +211,26 @@ async function pressButton(
   client: TelegramClient,
   { id, data, message }: CallbackQuery,
 ): Promise<void> {
-  const [action, defId] = (data ?? "").slice(PREFIX.length).split(":");
+  const { action, defId } = parseReviewButton(data);
+  if (message != null && (action === "edit" || action === "list")) {
+    await client.answerCallbackQuery(id);
+    const { text, reply_markup } = queueScreen(nextPostDate(), action === "edit");
+    await client.editMessageText(text, {
+      chat_id: message.chat.id,
+      message_id: message.message_id,
+      parse_mode: "HTML",
+      reply_markup,
+    });
+    return;
+  }
   // Also ignores a second tap, as the word is no longer the one on screen.
-  const onScreen = getWordInReview();
+  const onScreen = getWordOnScreen();
   let entry = action === "back" ? getLastReviewed() : onScreen;
   if (action === "show" && onScreen !== undefined) {
-    entry = optionsOf(onScreen).find((option) => option.defId === Number(defId));
+    entry = optionsOf(onScreen).find((option) => option.defId === defId);
   }
-  if (entry?.defId !== Number(defId) || message == null) {
+  if (action === "open") entry = getQueued(defId);
+  if (entry?.defId !== defId || message == null) {
     await client.answerCallbackQuery(id, { text: "That button is out of date. Go on with /review" });
     return;
   }
@@ -217,7 +238,11 @@ async function pressButton(
   const chatId = message.chat.id;
 
   if (action === "show" && entry.defId === onScreen?.defId) return;
-  if (action === "nogif" || action === "back" || action === "show") {
+  if (action === "close") {
+    await replaceScreen(client, chatId, async () => undefined);
+    return;
+  }
+  if (["nogif", "back", "show", "open"].includes(action)) {
     if (action === "nogif") setGif(entry.defId, null);
     if (action === "back") undoDecision(entry);
     await showWord(client, chatId, getQueued(entry.defId) ?? entry);
@@ -242,7 +267,9 @@ async function pressButton(
     chatId,
     isLost
       ? `⚠️ ${dayLabel(date)}${occasionLabel(entry)} is left without a special word\n\n`
-      : "",
+      : entry.status === "approved" && action === "reject"
+        ? `🗑 “${encode(entry.word)}” will not be posted\n\n`
+        : "",
   );
 }
 
@@ -256,11 +283,11 @@ export async function handleReviewGif(client: TelegramClient, message: Message):
   if (gif === undefined) return false;
 
   await inOrder(async () => {
-    const entry = getWordInReview();
+    const entry = getWordOnScreen();
     if (entry === undefined) {
       await client.sendMessage(
         message.chat.id,
-        "There is no word under review. Start with /review",
+        "There is no word on screen. Start with /review",
       );
       return;
     }

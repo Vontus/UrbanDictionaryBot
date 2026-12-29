@@ -171,7 +171,7 @@ describe("WOTD review access", () => {
     await new UdBot(client).routeMessage(gifFrom(5));
     expect(sendMessage.mock.lastCall?.[1]).toContain("go-to for English slang");
     await new UdBot(client).routeMessage(gifFrom(99));
-    expect(sendMessage.mock.lastCall?.[1]).toContain("no word under review");
+    expect(sendMessage.mock.lastCall?.[1]).toContain("no word on screen");
   });
 });
 

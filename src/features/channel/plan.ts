@@ -1,5 +1,5 @@
 import { addDays, formatDate } from "../stats/date";
-import { listPending, listQueue, QueuedWotd } from "./queue";
+import { isOutdated, listPending, listQueue, QueuedWotd } from "./queue";
 
 export interface PlannedDay {
   date: string;
@@ -11,45 +11,45 @@ export const plusDays = (date: string, days: number): string =>
   formatDate(addDays(new Date(`${date}T00:00:00`), days));
 
 /**
- * The approved words day by day, from `from` until there are none left.
- * `assumed` is a word to count as approved.
+ * The approved words day by day, from `from` until there are none left, in the
+ * order of `getCandidates`. `assumed` is a word to count as approved.
  */
 export function planDays(from: string, assumed?: number): PlannedDay[] {
-  const approved = listQueue().filter(
-    ({ status, defId }) => status === "approved" || defId === assumed,
-  );
-  const undated = approved.filter(({ date }) => date == null);
-  const dated = new Map(
-    approved.flatMap((entry) =>
-      entry.date != null && entry.date >= from ? [[entry.date, entry]] : [],
-    ),
+  let left = listQueue().filter(
+    (entry) => entry.status === "approved" || entry.defId === assumed,
   );
   const days: PlannedDay[] = [];
-  while (undated.length + dated.size > 0) {
-    const date = plusDays(from, days.length);
-    days.push({ date, entry: dated.get(date) ?? undated.shift() });
-    dated.delete(date);
+  for (let date = from; ; date = plusDays(date, 1)) {
+    left = left.filter((entry) => !isOutdated(entry, date));
+    if (left.length === 0) return days;
+    const entry = left.find((e) => e.date === date) ?? left.find((e) => e.date == null);
+    left = left.filter((e) => e !== entry && e.date !== date);
+    days.push({ date, entry });
   }
-  return days;
 }
 
 /**
- * The word to review next: one for the first day from `from` without a word.
- * Days with nothing to review are left to UD.
+ * The word to review next: one for the first day from `from` that could get a
+ * better word than it has. Days with nothing to review are left to UD.
  */
 export function nextToReview(from: string): QueuedWotd | undefined {
   const pending = listPending(from);
-  const undated = pending.find(({ date }) => date == null);
-  const lastDate = pending.reduce((last, { date }) => (date != null && date > last ? date : last), "");
   const plan = planDays(from);
+  const lastDay = pending.reduce((last, { date, expires }) => {
+    const day = date ?? expires ?? "";
+    return day > last ? day : last;
+  }, "");
+  const undated = pending.find(({ date, expires }) => date == null && expires == null);
   for (let i = 0; ; i++) {
     const date = plusDays(from, i);
-    if (undated === undefined && date > lastDate) return undefined;
-    // An undated word gives way to the options of a special day.
-    if (plan[i]?.entry?.date == null) {
-      const option = pending.find((entry) => entry.date === date);
-      if (option !== undefined) return option;
-    }
-    if (plan[i]?.entry === undefined && undated !== undefined) return undated;
+    if (undated === undefined && date > lastDay) return undefined;
+    const planned = plan[i]?.entry;
+    if (planned?.date != null) continue;
+    const special = pending.find((entry) => entry.date === date);
+    if (special !== undefined) return special;
+    if (planned?.expires != null) continue;
+    const current = pending.find(({ expires }) => expires != null && expires >= date);
+    if (current !== undefined) return current;
+    if (planned === undefined && undated !== undefined) return undated;
   }
 }
