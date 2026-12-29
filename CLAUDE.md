@@ -86,7 +86,7 @@ src/
 
 | Command | Behavior |
 |---|---|
-| `/stats [YYYY-MM-DD]` | Posts stats for the given date (defaults to today) |
+| `/stats [YYYY-MM-DD]` | Posts stats for the given date (defaults to today), with buttons to switch day or period. The scheduled posts have no buttons |
 | `/stats week` / `month` / `year` | Posts the last 7, 30 or 365 complete days, compared with the period before |
 | `/wotd` | Sends WOTD preview to the log chat without saving |
 | `/wotd ch` / `/wotd channel` | Posts to the configured channel and records the def ID |

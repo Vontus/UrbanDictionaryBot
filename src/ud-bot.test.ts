@@ -13,12 +13,12 @@ vi.mock("croner", () => ({
 }));
 vi.mock("./config", async () => {
   const actual = await vi.importActual<typeof import("./config")>("./config");
-  return { ...actual, logChatId: "12345", statsPostTime: "stats-time" };
+  return { ...actual, logChatId: "12345", adminId: "99", statsPostTime: "stats-time" };
 });
 
 import { UdBot } from "./ud-bot";
 import { BotCommand } from "./bot-command";
-import type { Message } from "./shared/telegram/types";
+import type { CallbackQuery, Message } from "./shared/telegram/types";
 import type { TelegramClient } from "./shared/telegram/client";
 
 describe("UdBot error logging resilience", () => {
@@ -82,6 +82,9 @@ describe("UdBot error logging resilience", () => {
       makeBot(sendMessage as unknown as TelegramClient["sendMessage"]);
       await cron.job?.();
       expect(sendMessage).toHaveBeenCalledTimes(messages);
+      for (const [, , options] of sendMessage.mock.calls) {
+        expect(options).not.toHaveProperty("reply_markup");
+      }
       if (messages === 2) expect(sendMessage.mock.calls[1][1]).toContain("Últimos 7 días");
     } finally {
       vi.useRealTimers();
@@ -97,6 +100,40 @@ describe("UdBot error logging resilience", () => {
     const bot = makeBot(sendMessage as unknown as TelegramClient["sendMessage"]);
     await bot.handleStatsCommand(new BotCommand({ text, chat: { id: 1 } } as Message));
     expect(sendMessage.mock.calls[0][1]).toContain(expected);
+    expect(sendMessage.mock.calls[0][2].reply_markup.inline_keyboard).toHaveLength(2);
+  });
+
+  const press = async (userId: number, editMessageText = vi.fn().mockResolvedValue({})) => {
+    const answerCallbackQuery = vi.fn().mockResolvedValue(true);
+    const sendMessage = vi.fn().mockResolvedValue({});
+    const client = { sendMessage, editMessageText, answerCallbackQuery };
+    await new UdBot(client as unknown as TelegramClient).handleCallbackQuery({
+      id: "q",
+      from: { id: userId },
+      data: "stats:week",
+      message: { chat: { id: 1 }, message_id: 5 },
+    } as CallbackQuery);
+    return { editMessageText, answerCallbackQuery };
+  };
+
+  it("a stats button edits the message for the admin", async () => {
+    const { editMessageText, answerCallbackQuery } = await press(99);
+    expect(editMessageText).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("Últimos 7 días"),
+      expect.objectContaining({ chat_id: 1, message_id: 5, parse_mode: "HTML" }),
+    );
+    expect(answerCallbackQuery).toHaveBeenCalledExactlyOnceWith("q", { text: undefined });
+  });
+
+  it("a stats button does nothing for anyone else", async () => {
+    const { editMessageText, answerCallbackQuery } = await press(98);
+    expect(editMessageText).not.toHaveBeenCalled();
+    expect(answerCallbackQuery.mock.calls[0][1].text).toContain("Only the bot admin");
+  });
+
+  it("a stats button still answers when the edit fails", async () => {
+    const { answerCallbackQuery } = await press(99, vi.fn().mockRejectedValue(new Error("boom")));
+    expect(answerCallbackQuery.mock.calls[0][1].text).toContain("something broke");
   });
 
   it("does not throw on unserializable details or non-Error values", async () => {

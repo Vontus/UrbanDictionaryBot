@@ -24,11 +24,10 @@ export default {
     about:
       'Bot powered by @Vontus.\n\nCheck out the <a href="https://github.com/Vontus/UrbanDictionaryBot">source code</a> here.',
     stats: {
-      dateFormat: "YYYY-MM-DD, week, month or year",
-      wrongDateFormat:
+      formats: "YYYY-MM-DD, week, month or year",
+      wrongFormat:
         "Uh-oh, {0} doesn’t fit the format. Use {1} instead!",
-      wrongDateOrder:
-        "Time travel? The second date should be after the first. Try again!",
+      onlyAdmin: "Only the bot admin can use these buttons.",
     },
   },
 };

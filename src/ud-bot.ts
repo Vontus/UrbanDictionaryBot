@@ -16,9 +16,10 @@ import {
   getDayReport,
   getPeriodReport,
   InteractionType,
-  isPeriod,
+  getStatsView,
+  parseStatsButton,
+  statsKeyboard,
   yesterday,
-  parseDate,
 } from "./features/stats";
 import { sendWord as sendChannelWord } from "./features/channel/sender";
 import { getDatabase } from "./database";
@@ -195,6 +196,12 @@ export class UdBot {
       return;
     }
 
+    const statsView = parseStatsButton(callbackQuery.data);
+    if (statsView != null) {
+      await this.handleStatsButton(callbackQuery, callbackQuery.message, statsView);
+      return;
+    }
+
     let text;
 
     try {
@@ -324,25 +331,50 @@ export class UdBot {
   }
 
   async handleStatsCommand(command: BotCommand): Promise<void> {
-    const { dateFormat, wrongDateFormat } = strings.commands.stats;
-    const from = command.args[0];
+    const { formats, wrongFormat } = strings.commands.stats;
+    const arg = command.args[0] || "today";
+    const chatId = command.message.chat.id;
+    const view = getStatsView(arg);
 
-    if (from != null && isPeriod(from)) {
-      await this.sendStats(command.message.chat.id, getPeriodReport(from));
+    if (view == null) {
+      await this.client.sendMessage(chatId, formatPositional(wrongFormat, arg, formats), {
+        reply_markup: statsKeyboard(new Date()),
+      });
       return;
     }
 
-    const fromDate = from != null ? parseDate(from) : new Date();
+    await this.client.sendMessage(chatId, view.text, {
+      parse_mode: "HTML",
+      reply_markup: view.keyboard,
+    });
+  }
 
-    if (fromDate == null) {
-      await this.client.sendMessage(
-        command.message.chat.id,
-        formatPositional(wrongDateFormat, from, dateFormat),
-      );
-      return;
+  /** Shows another view in the same message. Only for the admin, like `/stats`. */
+  async handleStatsButton(
+    query: CallbackQuery,
+    message: { chat: Chat; message_id: number },
+    viewName: string,
+  ): Promise<void> {
+    let text: string | undefined;
+    if (adminId == null || query.from.id.toString() !== adminId) {
+      text = strings.commands.stats.onlyAdmin;
+    } else {
+      try {
+        const view = getStatsView(viewName);
+        if (view != null) {
+          await this.client.editMessageText(view.text, {
+            chat_id: message.chat.id,
+            message_id: message.message_id,
+            parse_mode: "HTML",
+            reply_markup: view.keyboard,
+          });
+        }
+      } catch (error) {
+        await this.handleError(error as Error);
+        text = strings.unexpectedErrorShort;
+      }
     }
-
-    await this.sendStats(command.message.chat.id, getDayReport(fromDate));
+    await this.client.answerCallbackQuery(query.id, { text });
   }
 
   /** Yesterday's stats, plus the finished week on Mondays. */

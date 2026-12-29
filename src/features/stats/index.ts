@@ -1,11 +1,14 @@
 import { StatsStore } from "./store";
 import { dayReport, periodReport, Period, PERIOD_DAYS } from "./report";
-import { formatDate } from "./date";
+import { formatDate, parseDate } from "./date";
+import { statsKeyboard } from "./keyboard";
 import { InteractionType } from "./types";
 import { getDatabase } from "../../database";
+import type { InlineKeyboardMarkup } from "../../shared/telegram/types";
 
 export { InteractionType } from "./types";
-export { yesterday, parseDate } from "./date";
+export { yesterday } from "./date";
+export { parseStatsButton, statsKeyboard } from "./keyboard";
 
 let store: StatsStore | undefined;
 
@@ -28,4 +31,14 @@ export function getDayReport(date: Date): string {
 
 export function getPeriodReport(period: Period): string {
   return periodReport(getStore(), period);
+}
+
+/**
+ * What to show for `/stats <view>`: a date, a period or "today". Null if the
+ * view is not valid.
+ */
+export function getStatsView(view: string): { text: string; keyboard: InlineKeyboardMarkup } | null {
+  if (isPeriod(view)) return { text: getPeriodReport(view), keyboard: statsKeyboard(view) };
+  const date = view === "today" ? new Date() : parseDate(view);
+  return date && { text: getDayReport(date), keyboard: statsKeyboard(date) };
 }
