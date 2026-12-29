@@ -1,13 +1,12 @@
 import { Cron } from "croner";
 import { sendWord } from "./sender";
-import { countUndated, listPending } from "./queue";
+import { listPending } from "./queue";
+import { supplyWarning } from "./queue-report";
 import { formatDate } from "../stats/date";
 import logger from "../../logger";
 import { channelId, channelPostTime, logChatId, wotdAnnouncementTime } from "../../config";
 import { notifyLogChat, runSafely } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
-
-const LOW_QUEUE = 5;
 
 /** The day of the next channel post, which is the one a preview must show. */
 export function nextPostDate(): string {
@@ -39,10 +38,8 @@ export async function init(client: TelegramClient): Promise<void> {
       if (listPending().some((entry) => entry.date === date)) {
         await notifyLogChat(client, `There are words for ${date} waiting for your /review`);
       }
-      const left = countUndated();
-      if (left < LOW_QUEUE) {
-        await notifyLogChat(client, `WOTD queue is running low: ${left} undated words left`);
-      }
+      const warning = supplyWarning(date);
+      if (warning != null) await notifyLogChat(client, warning);
     });
   }
 

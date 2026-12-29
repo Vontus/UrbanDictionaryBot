@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   getById: vi.fn(),
   getCandidates: vi.fn(),
   removeFromQueue: vi.fn(),
-  countUndated: vi.fn(),
+  supplyWarning: vi.fn(),
   listPending: vi.fn(),
 }));
 
@@ -55,9 +55,9 @@ vi.mock("../definitions/api", () => ({ default: { getById: mocks.getById } }));
 vi.mock("./queue", () => ({
   getCandidates: mocks.getCandidates,
   removeFromQueue: mocks.removeFromQueue,
-  countUndated: mocks.countUndated,
   listPending: mocks.listPending,
 }));
+vi.mock("./queue-report", () => ({ supplyWarning: mocks.supplyWarning }));
 vi.mock("./store", () => ({
   getShortestUnsentDef: mocks.getShortestUnsentDef,
   saveSentChannelDef: mocks.saveSentChannelDef,
@@ -101,7 +101,7 @@ beforeEach(async () => {
   mocks.getShortestUnsentDef.mockResolvedValue({ defId: 7, word: "yeet" });
   mocks.saveSentChannelDef.mockResolvedValue(undefined);
   mocks.getCandidates.mockReturnValue([]);
-  mocks.countUndated.mockReturnValue(5);
+  mocks.supplyWarning.mockReturnValue(null);
   mocks.listPending.mockReturnValue([]);
   sendMessage.mockResolvedValue({});
   sendDocument.mockResolvedValue({});
@@ -269,11 +269,12 @@ describe("queued WOTD", () => {
     expect(messagesTo("log")[2]).toContain("words for 2026-12-31 waiting");
   });
 
-  it("warns after the preview when few undated words are left", async () => {
+  it("warns after the preview when words are running out", async () => {
     await init(client);
-    mocks.countUndated.mockReturnValue(4);
+    mocks.supplyWarning.mockReturnValue("running out");
     await runJob("preview-time");
-    expect(messagesTo("log")[1]).toContain("4 undated words left");
+    expect(mocks.supplyWarning).toHaveBeenCalledWith("2026-12-31");
+    expect(messagesTo("log")[1]).toBe("running out");
   });
 });
 

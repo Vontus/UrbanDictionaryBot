@@ -5,7 +5,6 @@ vi.mock("../definitions/api", () => ({ default: { getById } }));
 
 import {
   addToQueue,
-  countUndated,
   getCandidates,
   listQueue,
   removeFromQueue,
@@ -49,11 +48,10 @@ describe("WOTD queue", () => {
 
     await saveSentChannelDef({ defId: 9, word } as UdDefinition);
     expect(ids(getCandidates("2027-02-01"))).toEqual([3]);
-    expect(countUndated()).toBe(1);
 
     expect(removeFromQueue(3)).toBe(true);
     expect(removeFromQueue(3)).toBe(false);
-    expect(countUndated()).toBe(0);
+    expect(getCandidates("2027-02-01")).toEqual([]);
   });
 
   it("saves nothing if any word has a problem, and reports them all", async () => {

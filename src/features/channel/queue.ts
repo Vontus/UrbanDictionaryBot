@@ -82,10 +82,6 @@ export function getQueued(defId: number): QueuedWotd | undefined {
   return select("AND def_id = ?", defId)[0];
 }
 
-export function countUndated(): number {
-  return listQueue().filter(({ date, status }) => date == null && status === "approved").length;
-}
-
 /**
  * Changes the status of a word, and of the other options for its date: they are
  * skipped when it is approved, and offered again if the date is left without an

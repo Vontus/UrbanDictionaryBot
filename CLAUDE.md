@@ -79,7 +79,7 @@ src/
 
 **Inline keyboard navigation:** Callback data is `{term}_{position}` compressed with `lz-string` → base64. `parseButtonClick` in `features/definitions/keyboards.ts` splits on the last `_` to get term and position, then re-fetches (hits cache). Navigation wraps cyclically.
 
-**WOTD channel feature:** `features/channel/` — posts the approved word dated that day, else the oldest approved undated one, else (empty queue or UD API down) the shortest one on the UD homepage, scraped by `getWotds()`. Definitions already in the `sent_defs` table are skipped, so none is ever repeated. Previews show the word for the next post's date, and the scheduled one warns when fewer than 5 undated words are left or that date has words to review. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the definition is saved only after Telegram confirms the message.
+**WOTD channel feature:** `features/channel/` — posts the approved word dated that day, else the oldest approved undated one, else (empty queue or UD API down) the shortest one on the UD homepage, scraped by `getWotds()`. Definitions already in the `sent_defs` table are skipped, so none is ever repeated. Previews show the word for the next post's date, and the scheduled one warns from a week before the approved words or the special days run out, and when that date has words to review. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the definition is saved only after Telegram confirms the message.
 
 **WOTD queue:** the `wotd_queue` table holds the UD definition number, word, status and optional date, occasion and GIF; the text is fetched from UD when posting. New words are `pending` and are never posted until the admin approves them with `/review`. A date can have several options: approving one marks the others as `skipped`. A GIF is a link or a Telegram file id, which only works for the bot that received it, so the real review must be done with the production bot. Manage it with the compiled script, which can run while the bot does. It needs `DATA_PATH` and any `BOT_TOKEN`:
 
@@ -104,7 +104,7 @@ A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "o
 | `/wotd ch` / `/wotd channel` | Posts to the configured channel and records the def ID |
 | `/wotd <chatId>` | Posts WOTD to an arbitrary chat ID |
 | `/review` | Private chat only. Shows each pending word as in the channel, with buttons to approve or reject it. Sending a GIF, or a link to one, puts it on that word. Each word replaces the messages of the previous one, and a button goes back to it |
-| `/queue` | Lists the words of the coming days and the special days without a word |
+| `/queue` | Lists the words of the coming days, until when there are words and special days, and the special days without a word |
 
 ## Production dependencies
 

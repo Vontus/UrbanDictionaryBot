@@ -5,7 +5,7 @@ vi.mock("../definitions/api", () => ({ default: { getById } }));
 
 import { handleReviewButton, handleReviewGif, startReview } from "./review";
 import { addToQueue, getQueued, listQueue, setStatus } from "./queue";
-import { queueReport } from "./queue-report";
+import { queueReport, supplyWarning } from "./queue-report";
 import { saveSentChannelDef } from "./store";
 import { getDatabase } from "../../database";
 import { UdDefinition } from "../definitions/definition";
@@ -210,6 +210,9 @@ describe("queueReport", () => {
     expect(queueReport("2026-12-30").split("\n")).toEqual([
       "🗓 <b>Upcoming words</b>",
       "",
+      "⏳ Our words last until <b>Thu 31 Dec</b>",
+      "⭐ Last special day: <b>Thu 31 Dec</b>",
+      "",
       "▫️ Wed 30 Dec · <b>w1</b> 🎞",
       "⭐ Thu 31 Dec · <b>w2</b>",
       "",
@@ -223,8 +226,41 @@ describe("queueReport", () => {
 
   it("marks the days left to UD before a later special day", () => {
     setStatus(3, "approved");
-    const lines = queueReport("2027-02-11").split("\n");
+    const lines = queueReport("2027-02-11").split("\n").slice(2);
+    expect(lines[0]).toBe("⭐ Last special day: <b>Sun 14 Feb</b>");
     expect(lines[2]).toBe("▫️ Thu 11 Feb · <i>UD picks from here</i>");
     expect(lines[3]).toBe("⭐ Sun 14 Feb · <b>w3</b> · Valentine's Day");
+  });
+});
+
+describe("supplyWarning", () => {
+  const approve = (...ids: number[]): void => ids.forEach((id) => setStatus(id, "approved"));
+
+  it("warns from a week before the last special day", () => {
+    approve(1, 2, 3);
+    getDatabase().db.exec("UPDATE wotd_queue SET status = 'rejected' WHERE status = 'pending'");
+    // Two undated words: the 7th and 8th of February.
+    expect(supplyWarning("2027-02-06")).not.toContain("special");
+    expect(supplyWarning("2027-02-07")?.split("\n")).toEqual([
+      "⏳ Our words run out after Mon 8 Feb",
+      "⭐ There are no special days ready after Sun 14 Feb",
+      "📝 Time for a new batch",
+    ]);
+  });
+
+  it("says nothing while there are words for more than a week", async () => {
+    await addToQueue([10, 11, 12, 13, 14, 15, 16].map(word));
+    approve(1, 2, 3, 10, 11, 12, 13, 14, 15);
+    expect(supplyWarning("2027-01-01")).toContain("run out after Fri 8 Jan");
+    approve(16);
+    expect(supplyWarning("2027-01-01")).toBeNull();
+  });
+
+  it("mentions the words waiting for review", () => {
+    expect(supplyWarning("2027-01-01")?.split("\n")).toEqual([
+      "⏳ There are no words of ours for the next post",
+      "⭐ There are no special days ready",
+      "📝 4 waiting for your /review",
+    ]);
   });
 });
