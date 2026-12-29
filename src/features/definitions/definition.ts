@@ -17,11 +17,11 @@ export class UdDefinition {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   constructor(jsonObject: any) {
     this.defId = jsonObject.defid;
-    this.definition = encode(jsonObject.definition);
+    this.definition = tidyLineBreaks(encode(jsonObject.definition));
     this.permalink = encode(jsonObject.permalink);
     this.author = encode(jsonObject.author ?? "");
     this.word = encode(jsonObject.word);
-    this.example = encode(jsonObject.example);
+    this.example = tidyLineBreaks(encode(jsonObject.example));
     this.gif = jsonObject.gif;
 
     this.formattedDefinition = this.stripBrackets(this.definition);
@@ -31,4 +31,12 @@ export class UdDefinition {
   stripBrackets(text: string): string {
     return text.replace(wordLinkRegex, (match) => match.slice(1, -1));
   }
+}
+
+/** Without line breaks at the ends, and with at most one blank line in a row inside. */
+function tidyLineBreaks(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\n(?:[^\S\n]*\n){2,}/g, "\n\n")
+    .trim();
 }
