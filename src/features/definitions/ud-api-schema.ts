@@ -8,7 +8,7 @@ const optionalText = z
   .transform((text) => text ?? "");
 
 // Schema for a single definition item as returned by the Urban Dictionary
-// REST API (http://api.urbandictionary.com/v0/ — endpoints `define` / `random`).
+// REST API (https://api.urbandictionary.com/v0/ — endpoints `define` / `random`).
 //
 // It is intentionally tolerant: only the fields consumed by `UdDefinition` are
 // described, missing or null optional fields fall back to empty strings, and unknown

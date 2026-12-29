@@ -7,7 +7,7 @@ import { UdApiNotAvailableError } from "../../exceptions/UdApiNotAvailableError"
 import logger from "../../logger";
 import { describeError } from "../../shared/retry";
 
-const urbanUrl = "http://api.urbandictionary.com/v0/";
+const urbanUrl = "https://api.urbandictionary.com/v0/";
 const cache = new DefinitionCache();
 
 export default {
