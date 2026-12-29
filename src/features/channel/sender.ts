@@ -10,6 +10,7 @@ import { logChatId } from "../../config";
 import { describeError, withRetry } from "../../shared/retry";
 import { notifyLogChat } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
+import type { Message } from "../../shared/telegram/types";
 
 /**
  * Sends the WOTD for `date` (YYYY-MM-DD) to `chatId`. Rejects if the message
@@ -37,11 +38,8 @@ export async function sendWord(
     return;
   }
 
-  const text = templates.definition(defToSend) + "\n\n#WordOfTheDay";
-  const msgOpts = { parse_mode: "HTML" as const, disable_web_page_preview: true };
-
   logger.info(`sending wotd '${defToSend.word}' to ${chatId}`);
-  await withRetry("WOTD message", () => client.sendMessage(chatId, text, msgOpts));
+  await withRetry("WOTD message", () => sendWordText(client, chatId, defToSend));
 
   // Only mark the word as sent once Telegram has confirmed the message.
   if (saveWotd) {
@@ -61,6 +59,16 @@ export async function sendWord(
       );
     }
   }
+}
+
+/** Sends the text of a word, as it looks in the channel. */
+export function sendWordText(
+  client: TelegramClient,
+  chatId: number | string,
+  def: UdDefinition,
+): Promise<Message> {
+  const text = templates.definition(def) + "\n\n#WordOfTheDay";
+  return client.sendMessage(chatId, text, { parse_mode: "HTML", disable_web_page_preview: true });
 }
 
 async function getScrapedDef(): Promise<UdDefinition | undefined> {

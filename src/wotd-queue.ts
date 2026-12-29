@@ -16,8 +16,8 @@ async function main([command, ...args]: string[]): Promise<void> {
     if (problems.length > 0) throw new Error(`Nothing was saved:\n${problems.join("\n")}`);
     console.log("Batch saved");
   } else if (command === "list" && args.length === 0) {
-    for (const { defId, word, date, gif } of listQueue()) {
-      console.log([date ?? "any day   ", defId, word, gif ?? ""].join("  ").trimEnd());
+    for (const { defId, word, date, gif, status } of listQueue()) {
+      console.log([date ?? "any day   ", status.padEnd(8), defId, word, gif ?? ""].join("  ").trimEnd());
     }
   } else if (command === "remove" && args.length > 0) {
     for (const id of args) {

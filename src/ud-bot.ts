@@ -23,6 +23,8 @@ import {
 } from "./features/stats";
 import { formatDate } from "./features/stats/date";
 import { nextPostDate } from "./features/channel";
+import { handleReviewButton, handleReviewGif, isReviewButton, startReview } from "./features/channel/review";
+import { queueReport } from "./features/channel/queue-report";
 import { sendWord as sendChannelWord } from "./features/channel/sender";
 import { getDatabase } from "./database";
 import { UdApiNotAvailableError } from "./exceptions/UdApiNotAvailableError";
@@ -143,6 +145,8 @@ export class UdBot {
   }
 
   async handlePrivateChat(message: Message): Promise<void> {
+    if (isAdmin(message.from?.id) && (await handleReviewGif(this.client, message))) return;
+
     if (message.text == null) {
       return await this.sendHelp(message.chat);
     }
@@ -201,6 +205,17 @@ export class UdBot {
     const statsView = parseStatsButton(callbackQuery.data);
     if (statsView != null) {
       await this.handleStatsButton(callbackQuery, callbackQuery.message, statsView);
+      return;
+    }
+
+    if (isReviewButton(callbackQuery.data)) {
+      if (isAdmin(callbackQuery.from.id)) {
+        await handleReviewButton(this.client, callbackQuery);
+      } else {
+        await this.client.answerCallbackQuery(callbackQuery.id, {
+          text: strings.commands.stats.onlyAdmin,
+        });
+      }
       return;
     }
 
@@ -303,6 +318,16 @@ export class UdBot {
         case "wotd":
           await this.handleWotdCommand(command);
           break;
+        case "review":
+          await this.handleReviewCommand(command);
+          break;
+        case "queue":
+          await this.client.sendMessage(
+            command.message.chat.id,
+            queueReport(nextPostDate()),
+            { parse_mode: "HTML" },
+          );
+          break;
       }
     } catch (err) {
       await this.client.sendMessage(
@@ -331,6 +356,14 @@ export class UdBot {
 
     const date = saveWord ? formatDate(new Date()) : nextPostDate();
     await sendChannelWord(this.client, chatId, saveWord, date);
+  }
+
+  async handleReviewCommand({ message }: BotCommand): Promise<void> {
+    if (message.chat.type !== "private") {
+      await this.client.sendMessage(message.chat.id, "La revisión se hace en mi chat privado");
+      return;
+    }
+    await startReview(this.client, message.chat.id);
   }
 
   async handleStatsCommand(command: BotCommand): Promise<void> {
@@ -444,4 +477,8 @@ export class UdBot {
 
 function formatPositional(template: string, ...args: unknown[]): string {
   return template.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)] ?? ""));
+}
+
+function isAdmin(userId: number | undefined): boolean {
+  return adminId != null && userId?.toString() === adminId;
 }

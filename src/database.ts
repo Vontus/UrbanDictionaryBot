@@ -146,14 +146,23 @@ function createSentDefs(db: DatabaseSync, folder: string, skippedFiles: string[]
 }
 
 function createWotdQueue(db: DatabaseSync): void {
-  // `id` keeps the order in which words were added. `word` is plain text.
+  // `id` keeps the order in which words were added. `word` is plain text. A word
+  // is skipped when another one is approved for its date. The second table tells
+  // which word each message of a review is about.
   db.exec(`
     CREATE TABLE wotd_queue (
       id INTEGER PRIMARY KEY,
       def_id INTEGER NOT NULL UNIQUE,
       word TEXT NOT NULL,
       date TEXT,
-      gif TEXT
-    )
+      occasion TEXT,
+      gif TEXT,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'rejected', 'skipped'))
+    );
+    CREATE TABLE wotd_review_messages (
+      message_id INTEGER PRIMARY KEY,
+      def_id INTEGER NOT NULL
+    );
   `);
 }

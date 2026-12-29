@@ -147,3 +147,30 @@ describe("UdBot error logging resilience", () => {
     expect(sendMessage).toHaveBeenNthCalledWith(1, "12345", "hello");
   });
 });
+
+describe("WOTD review access", () => {
+  const sendMessage = vi.fn().mockResolvedValue({ message_id: 1 });
+  const answerCallbackQuery = vi.fn();
+  const client = { sendMessage, answerCallbackQuery } as unknown as TelegramClient;
+
+  it("only lets the admin use the buttons", async () => {
+    await new UdBot(client).handleCallbackQuery({
+      id: "q",
+      data: "wotd:approve:1",
+      from: { id: 5 },
+      message: { message_id: 1, chat: { id: 5 } },
+    } as unknown as CallbackQuery);
+    expect(answerCallbackQuery).toHaveBeenCalledExactlyOnceWith("q", {
+      text: "Only the bot admin can use these buttons.",
+    });
+  });
+
+  it("only takes GIFs from the admin", async () => {
+    const gifFrom = (id: number): Message =>
+      ({ chat: { id, type: "private" }, from: { id }, animation: { file_id: "f" } }) as unknown as Message;
+    await new UdBot(client).routeMessage(gifFrom(5));
+    expect(sendMessage.mock.lastCall?.[1]).toContain("go-to for English slang");
+    await new UdBot(client).routeMessage(gifFrom(99));
+    expect(sendMessage.mock.lastCall?.[1]).toContain("ninguna palabra en revisión");
+  });
+});

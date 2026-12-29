@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   getCandidates: vi.fn(),
   removeFromQueue: vi.fn(),
   countUndated: vi.fn(),
+  listPending: vi.fn(),
 }));
 
 vi.mock("croner", () => ({
@@ -55,6 +56,7 @@ vi.mock("./queue", () => ({
   getCandidates: mocks.getCandidates,
   removeFromQueue: mocks.removeFromQueue,
   countUndated: mocks.countUndated,
+  listPending: mocks.listPending,
 }));
 vi.mock("./store", () => ({
   getShortestUnsentDef: mocks.getShortestUnsentDef,
@@ -100,6 +102,7 @@ beforeEach(async () => {
   mocks.saveSentChannelDef.mockResolvedValue(undefined);
   mocks.getCandidates.mockReturnValue([]);
   mocks.countUndated.mockReturnValue(5);
+  mocks.listPending.mockReturnValue([]);
   sendMessage.mockResolvedValue({});
   sendDocument.mockResolvedValue({});
 });
@@ -254,6 +257,16 @@ describe("queued WOTD", () => {
     expect(mocks.getById).toHaveBeenCalledTimes(MAX_ATTEMPTS);
     expect(mocks.removeFromQueue).not.toHaveBeenCalled();
     expect(messagesTo("channel")[0]).toContain("yeet");
+  });
+
+  it("reminds of words waiting for review, only for the next post", async () => {
+    await init(client);
+    mocks.listPending.mockReturnValue([{ date: "2027-01-01" }, { date: null }]);
+    await runJob("preview-time");
+    expect(messagesTo("log")).toHaveLength(1);
+    mocks.listPending.mockReturnValue([{ date: "2026-12-31" }]);
+    await runJob("preview-time");
+    expect(messagesTo("log")[2]).toContain("words for 2026-12-31 waiting");
   });
 
   it("warns after the preview when few undated words are left", async () => {

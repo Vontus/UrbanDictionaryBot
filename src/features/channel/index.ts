@@ -1,6 +1,6 @@
 import { Cron } from "croner";
 import { sendWord } from "./sender";
-import { countUndated } from "./queue";
+import { countUndated, listPending } from "./queue";
 import { formatDate } from "../stats/date";
 import logger from "../../logger";
 import { channelId, channelPostTime, logChatId, wotdAnnouncementTime } from "../../config";
@@ -34,7 +34,11 @@ export async function init(client: TelegramClient): Promise<void> {
 
   if (wotdAnnouncementTime != null && previewChatId != null) {
     await schedule(client, "WOTD announcement", wotdAnnouncementTime, async () => {
-      await sendWord(client, previewChatId, false, nextPostDate());
+      const date = nextPostDate();
+      await sendWord(client, previewChatId, false, date);
+      if (listPending().some((entry) => entry.date === date)) {
+        await notifyLogChat(client, `There are words for ${date} waiting for your /review`);
+      }
       const left = countUndated();
       if (left < LOW_QUEUE) {
         await notifyLogChat(client, `WOTD queue is running low: ${left} undated words left`);
