@@ -1,5 +1,6 @@
 import $ from "cheerio";
 import { UdDefinition } from "./definition";
+import { fetchUd } from "./http";
 
 const cleanUrl = "https://www.urbandictionary.com";
 const defineUrl = `${cleanUrl}/define.php`;
@@ -21,13 +22,11 @@ function scrapeDefinition(htmlElement: cheerio.Element): UdDefinition {
   return new UdDefinition(def);
 }
 
-async function requestWeb(page?: number, term?: string): Promise<string> {
+function requestWeb(page?: number, term?: string): Promise<string> {
   const url = new URL(term != null ? defineUrl : cleanUrl);
   if (term != null) url.searchParams.set("term", term);
   if (page != null && page !== 1) url.searchParams.set("page", page.toString());
-  const res = await fetch(url.toString());
-  if (!res.ok) throw new Error(`HTTP error: ${res.status}`);
-  return res.text();
+  return fetchUd("UD website", url);
 }
 
 export async function getWotds(): Promise<UdDefinition[]> {

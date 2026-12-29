@@ -1,3 +1,4 @@
+import { runWithLogId } from "../log-context";
 import type { Update, Message, CallbackQuery, InlineQuery, ChosenInlineResult } from "./types";
 
 export interface UpdateHandlers {
@@ -20,5 +21,8 @@ export function route(update: Update, handlers: UpdateHandlers, onError: (e: Err
     }
   };
 
-  dispatch().catch(onError);
+  // onError runs inside too, so the error is logged with the same id.
+  runWithLogId(`u${update.update_id}`, () => {
+    dispatch().catch(onError);
+  });
 }

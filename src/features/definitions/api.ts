@@ -1,11 +1,13 @@
 import { UdDefinition } from "./definition";
 import { DefinitionCache } from "./cache";
+import { fetchUd } from "./http";
 import { searchTerm } from "./scraper";
 import { udApiResponseSchema } from "./ud-api-schema";
 import { UdApiNotAvailableError } from "../../exceptions/UdApiNotAvailableError";
 import logger from "../../logger";
+import { describeError } from "../../shared/retry";
 
-const urbanUrl = "http://api.urbandictionary.com/v0/";
+const urbanUrl = "https://api.urbandictionary.com/v0/";
 const cache = new DefinitionCache();
 
 export default {
@@ -21,6 +23,7 @@ export default {
     try {
       definitions = await udRequest("define", { term });
     } catch (apiError) {
+      logger.warn("UD API failed, trying the website: %s", describeError(apiError));
       try {
         definitions = await searchTerm(term);
       } catch (webError) {
@@ -45,9 +48,7 @@ async function udRequest(method: string, params?: Record<string, string>): Promi
   if (params != null) {
     Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   }
-  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(10000) });
-  if (!res.ok) throw new Error(`UD API error: ${res.status}`);
-  const parsed = udApiResponseSchema.safeParse(await res.json());
+  const parsed = udApiResponseSchema.safeParse(JSON.parse(await fetchUd("UD API", url)));
   if (!parsed.success) {
     throw new Error(`UD API returned invalid data: ${parsed.error.message}`);
   }

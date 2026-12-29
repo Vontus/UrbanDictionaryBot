@@ -1,4 +1,5 @@
 import type { Message, InlineKeyboardMarkup, InlineQueryResult } from "./types";
+import logger from "../../logger";
 import { isConnectError, isTransientError, withRetry } from "../retry";
 
 export const REQUEST_TIMEOUT_MS = 30000;
@@ -45,18 +46,14 @@ export class TelegramClient {
   constructor(private token: string) {}
 
   private call<T>(method: string, body: Record<string, unknown>): Promise<T> {
-    return withRetry(method, (attempt) => this.request<T>(method, body, attempt), {
+    return withRetry(method, () => this.request<T>(method, body), {
       maxAttempts: REQUEST_ATTEMPTS,
       baseDelayMs: RETRY_DELAY_MS,
       shouldRetry: (error) => canRetry(method, error),
     });
   }
 
-  private async request<T>(
-    method: string,
-    body: Record<string, unknown>,
-    attempt: number,
-  ): Promise<T> {
+  private async request<T>(method: string, body: Record<string, unknown>): Promise<T> {
     const res = await fetch(`https://api.telegram.org/bot${this.token}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -64,8 +61,10 @@ export class TelegramClient {
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     const data = (await res.json()) as { ok: boolean; result: T; description?: string };
-    // The edit was applied by an earlier attempt whose response got lost.
-    if (!data.ok && attempt > 1 && data.description?.includes("message is not modified")) {
+    // The message already looks as requested: the user tapped a button twice, or
+    // an earlier attempt applied the edit but its response got lost.
+    if (!data.ok && data.description?.includes("message is not modified")) {
+      logger.debug(`${method}: message was already up to date`);
       return true as T;
     }
     if (!data.ok) throw new Error(`Telegram API error on ${method}: ${data.description}`);

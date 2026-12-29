@@ -1,4 +1,5 @@
 import { getWotds } from "../definitions/scraper";
+import { isUdOutage } from "../definitions/http";
 import { getFirstUnsentDef, saveSentChannelDefId } from "./store";
 import templates from "../definitions/templates";
 import logger from "../../logger";
@@ -21,7 +22,7 @@ export async function sendWord(
 ): Promise<void> {
   logger.info("Retrieving current WOTD...");
 
-  const scrapedDefinitions = await withRetry("WOTD scrape", getWotds);
+  const scrapedDefinitions = await withRetry("WOTD scrape", getWotds, { shouldRetry: isUdOutage });
   const defToSend = await getFirstUnsentDef(scrapedDefinitions);
 
   if (defToSend === undefined) {
