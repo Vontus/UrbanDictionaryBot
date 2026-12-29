@@ -34,7 +34,7 @@ export function openDatabase(folder: string): OpenedDatabase {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
     const skippedFiles: string[] = [];
     // Each step runs once. Add new ones at the end and never reorder them.
-    const steps = [createStats, createSentDefs, createWotdQueue];
+    const steps = [createStats, createSentDefs, createWotdQueue, addExpires];
     const getVersion = db.prepare("PRAGMA user_version");
     for (let done = false; !done; ) {
       // All or nothing, so an interrupted step starts again from scratch. Takes
@@ -167,4 +167,9 @@ function createWotdQueue(db: DatabaseSync): void {
       def_id INTEGER NOT NULL
     );
   `);
+}
+
+function addExpires(db: DatabaseSync): void {
+  // Last day on which a word about a current topic can be posted.
+  db.exec("ALTER TABLE wotd_queue ADD COLUMN expires TEXT");
 }

@@ -5,7 +5,7 @@ vi.mock("../definitions/api", () => ({ default: { getById } }));
 
 import { handleReviewButton, handleReviewGif, startReview } from "./review";
 import { addToQueue, getQueued, listQueue, setStatus } from "./queue";
-import { queueReport, supplyWarning } from "./queue-report";
+import { queueReport, queueScreen, supplyWarning } from "./queue-report";
 import { saveSentChannelDef } from "./store";
 import { getDatabase } from "../../database";
 import { UdDefinition } from "../definitions/definition";
@@ -25,11 +25,13 @@ const send = async (_chat: unknown, text: string): Promise<{ message_id: number 
 };
 const sendDocument = vi.fn();
 const deleteMessages = vi.fn();
+const editMessageText = vi.fn();
 const answerCallbackQuery = vi.fn();
 const client = {
   sendMessage: send,
   sendDocument,
   deleteMessages,
+  editMessageText,
   answerCallbackQuery,
 } as unknown as TelegramClient;
 
@@ -184,11 +186,11 @@ describe("WOTD review", () => {
 
   it("changes nothing when there is no word for the GIF or it was already posted", async () => {
     await sendGif("file-3");
-    expect(last()).toContain("There is no word under review");
+    expect(last()).toContain("There is no word on screen");
     await start();
     await saveSentChannelDef({ defId: 3, word: "w3" } as UdDefinition);
     await sendGif("file-3");
-    expect(last()).toContain("There is no word under review");
+    expect(last()).toContain("There is no word on screen");
     expect(listQueue().some(({ gif }) => gif === "file-3")).toBe(false);
   });
 
@@ -251,6 +253,82 @@ describe("review order", () => {
   });
 });
 
+describe("current topics", () => {
+  beforeEach(async () => {
+    expect(await addToQueue([{ ...word(6), expires: "2027-01-02" }])).toEqual([]);
+  });
+
+  it("reviews them before the undated words, even if those cover the day", async () => {
+    setStatus(1, "approved");
+    await start();
+    expect(last()).toContain(
+      "<b>w6</b>\n📰 Current topic · would go out on Wed 30 Dec, valid until Sat 2 Jan",
+    );
+    await press("approve:6");
+    expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Fri 1 Jan");
+  });
+
+  it("plans them after special days and before the rest, until they expire", () => {
+    [1, 2, 3, 6].forEach((id) => setStatus(id, "approved"));
+    getDatabase().db.exec("UPDATE wotd_queue SET date = '2026-12-30' WHERE def_id = 3");
+    const words = (from: string): string[] => queueReport(from).match(/w\d/g) ?? [];
+    expect(words("2026-12-30")).toEqual(["w3", "w6", "w1", "w2"]);
+    expect(queueReport("2026-12-30")).toContain("📰 Thu 31 Dec · <b>w6</b>");
+    expect(words("2027-01-03")).toEqual(["w1", "w2"]);
+  });
+
+  it("are not offered for review once expired, and warn before", async () => {
+    expect(supplyWarning("2026-12-30")).toContain("📰 1 about current topics to review, until Sat 2 Jan");
+    vi.setSystemTime(new Date(2027, 0, 3, 12));
+    expect(supplyWarning("2027-01-03")).not.toContain("current topics");
+    await start();
+    expect(last()).toContain("<b>w1</b>");
+  });
+});
+
+describe("changing approved words", () => {
+  beforeEach(() => {
+    [1, 2, 3].forEach((id) => setStatus(id, "approved"));
+  });
+
+  it("numbers the words on the list and opens them", async () => {
+    const { text, reply_markup } = queueScreen("2026-12-30", true);
+    expect(text).toContain("1. ▫️ Wed 30 Dec · <b>w1</b>");
+    expect(text).toContain("3. ⭐ Sun 14 Feb");
+    expect(reply_markup.inline_keyboard[0].map((b) => `${b.text}=${b.callback_data}`)).toEqual([
+      "1=wotd:open:1",
+      "2=wotd:open:2",
+      "3=wotd:open:3",
+    ]);
+    await press("open:2");
+    expect(last()).toContain("Any day · goes out on Thu 31 Dec\n✅ Already approved");
+  });
+
+  it("keeps the word approved while its GIF changes, and closes it", async () => {
+    await press("open:2");
+    await sendGif("file-9");
+    expect(getQueued(2)).toMatchObject({ gif: "file-9", status: "approved" });
+    await press("close:2");
+    expect(statusOf(2)).toBe("approved");
+    expect(screen).toEqual([]);
+  });
+
+  it("withdraws a word, offering the other options of its day", async () => {
+    await press("open:3");
+    await press("reject:3");
+    expect(statusOf(3)).toBe("rejected");
+    expect(last()).toContain("“w3” will not be posted");
+    expect(last()).toContain("<b>w4</b>\n⭐ Special day");
+  });
+
+  it("switches between the list and the buttons on the same message", async () => {
+    await press("edit:0");
+    expect(editMessageText.mock.lastCall?.[0]).toContain("1. ▫️");
+    await press("list:0");
+    expect(editMessageText.mock.lastCall?.[0]).not.toContain("1. ▫️");
+  });
+});
+
 describe("queueReport", () => {
   it("shows what will be posted each day and what is missing", () => {
     for (const id of [1, 2]) setStatus(id, "approved");
@@ -268,7 +346,7 @@ describe("queueReport", () => {
       "Sun 14 Feb · Valentine's Day: 2 to review",
       "",
       "📝 2 to review: /review",
-      "<i>⭐ special day · 🎞 has a GIF</i>",
+      "<i>⭐ special day · 📰 current topic · 🎞 has a GIF</i>",
     ]);
   });
 

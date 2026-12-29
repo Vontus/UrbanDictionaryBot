@@ -23,8 +23,9 @@ import {
 } from "./features/stats";
 import { formatDate } from "./features/stats/date";
 import { nextPostDate } from "./features/channel";
-import { handleReviewButton, handleReviewGif, isReviewButton, startReview } from "./features/channel/review";
-import { queueReport } from "./features/channel/queue-report";
+import { handleReviewButton, handleReviewGif, startReview } from "./features/channel/review";
+import { isReviewButton } from "./features/channel/review-button";
+import { queueScreen } from "./features/channel/queue-report";
 import { sendWord as sendChannelWord } from "./features/channel/sender";
 import { getDatabase } from "./database";
 import { UdApiNotAvailableError } from "./exceptions/UdApiNotAvailableError";
@@ -334,13 +335,14 @@ export class UdBot {
         case "review":
           await this.handleReviewCommand(command);
           break;
-        case "queue":
-          await this.client.sendMessage(
-            command.message.chat.id,
-            queueReport(nextPostDate()),
-            { parse_mode: "HTML" },
-          );
+        case "queue": {
+          const { text, reply_markup } = queueScreen(nextPostDate(), false);
+          await this.client.sendMessage(command.message.chat.id, text, {
+            parse_mode: "HTML",
+            reply_markup,
+          });
           break;
+        }
       }
     } catch (err) {
       await this.client.sendMessage(

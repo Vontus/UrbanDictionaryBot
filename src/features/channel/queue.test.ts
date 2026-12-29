@@ -8,7 +8,6 @@ import {
   getCandidates,
   listQueue,
   removeFromQueue,
-  setGif,
   setStatus,
 } from "./queue";
 import { saveSentChannelDef } from "./store";
@@ -110,9 +109,31 @@ describe("WOTD queue", () => {
     expect(setStatus(2, "approved")).toBe(true);
     expect(setStatus(2, "approved")).toBe(false);
     expect(statuses()).toEqual(["rejected", "approved", "skipped"]);
-    setGif(2, "file-id");
+    setStatus(2, "pending");
     expect(statuses()).toEqual(["rejected", "pending", "pending"]);
     setStatus(3, "approved");
     expect(statuses()).toEqual(["rejected", "skipped", "approved"]);
+  });
+
+  it("offers current topics after the word of the day, by expiry, until they expire", async () => {
+    await addToQueue([
+      { defId: 1, word },
+      { defId: 2, word, expires: "2027-01-10" },
+      { defId: 3, word, expires: "2027-01-02" },
+      { defId: 4, word, date: "2027-01-01" },
+    ]);
+    for (const { defId } of listQueue()) setStatus(defId, "approved");
+    expect(ids(getCandidates("2027-01-01"))).toEqual([4, 3, 2, 1]);
+    expect(ids(getCandidates("2027-01-02"))).toEqual([3, 2, 1]);
+    expect(ids(getCandidates("2027-01-03"))).toEqual([2, 1]);
+    expect(ids(getCandidates("2027-01-11"))).toEqual([1]);
+  });
+
+  it("rejects a word that is expired or has both dates", async () => {
+    expect(await addToQueue([{ defId: 1, word, expires: "2026-12-29" }])).toEqual([
+      "r&b (1): 2026-12-29 has already passed",
+    ]);
+    const both = { defId: 1, word, date: "2027-01-01", expires: "2027-01-02" };
+    expect((await addToQueue([both]))[0]).toContain("cannot have both");
   });
 });
