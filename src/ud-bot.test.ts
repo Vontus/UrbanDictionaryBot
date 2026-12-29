@@ -85,15 +85,15 @@ describe("UdBot error logging resilience", () => {
       for (const [, , options] of sendMessage.mock.calls) {
         expect(options).not.toHaveProperty("reply_markup");
       }
-      if (messages === 2) expect(sendMessage.mock.calls[1][1]).toContain("Últimos 7 días");
+      if (messages === 2) expect(sendMessage.mock.calls[1][1]).toContain("Last 7 days");
     } finally {
       vi.useRealTimers();
     }
   });
 
   it.each([
-    ["/stats month", "Últimos 30 días"],
-    ["/stats 2026-06-15", "Lunes 15 jun 2026"],
+    ["/stats month", "Last 30 days"],
+    ["/stats 2026-06-15", "Monday 15 Jun 2026"],
     ["/stats nope", "doesn’t fit the format"],
   ])("answers %s", async (text, expected) => {
     const sendMessage = vi.fn().mockResolvedValue({});
@@ -119,7 +119,7 @@ describe("UdBot error logging resilience", () => {
   it("a stats button edits the message for the admin", async () => {
     const { editMessageText, answerCallbackQuery } = await press(99);
     expect(editMessageText).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("Últimos 7 días"),
+      expect.stringContaining("Last 7 days"),
       expect.objectContaining({ chat_id: 1, message_id: 5, parse_mode: "HTML" }),
     );
     expect(answerCallbackQuery).toHaveBeenCalledExactlyOnceWith("q", { text: undefined });

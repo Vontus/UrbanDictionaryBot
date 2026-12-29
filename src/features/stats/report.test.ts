@@ -37,10 +37,10 @@ describe("dayReport", () => {
     for (let i = 2; i <= 8; i++) activity(i, 2);
     activity(1, 3);
     const report = dayReport(store, addDays(now, -1), now);
-    expect(report).toContain("Lunes 15 jun 2026");
-    expect(report).toContain("👥 3 usuarios  ▲ 50 %");
-    expect(report).toContain("✨ 1 nuevo (media: 0)");
-    expect(report).toContain("💬 3 mensajes  ▲ 50 %");
+    expect(report).toContain("Monday 15 Jun 2026");
+    expect(report).toContain("👥 3 users  ▲ 50%");
+    expect(report).toContain("✨ 1 new (average: 0)");
+    expect(report).toContain("💬 3 messages  ▲ 50%");
     expect(report).toContain("▁▁▁▁▁▁▇");
   });
 
@@ -48,15 +48,15 @@ describe("dayReport", () => {
     for (let i = 1; i <= 8; i++) activity(i, 2);
     activity(0, 1);
     const report = dayReport(store, now, now);
-    expect(report).toContain("(hasta ahora)");
-    expect(report).toContain("Usuarios, 7 días anteriores: ▁▁▁▁▁▁▁");
-    expect(report).not.toMatch(/[▲▼=]|Comparado|media/);
+    expect(report).toContain("(so far)");
+    expect(report).toContain("Users, previous 7 days: ▁▁▁▁▁▁▁");
+    expect(report).not.toMatch(/[▲▼=]|Compared|average/);
   });
 
   it("does not compare without 7 days of history", () => {
     activity(2, 1);
     activity(1, 2);
-    expect(dayReport(store, addDays(now, -1), now)).not.toMatch(/[▲▼]|Comparado/);
+    expect(dayReport(store, addDays(now, -1), now)).not.toMatch(/[▲▼]|Compared/);
   });
 });
 
@@ -66,24 +66,24 @@ describe("periodReport", () => {
     for (let i = 1; i <= 7; i++) activity(i, 2);
     activity(0, 50);
     const report = periodReport(store, "week", now);
-    expect(report).toContain("👥 2 usuarios  ▼ 50 %");
-    expect(report).toContain("💬 14 mensajes  ▼ 50 %");
-    expect(report).toContain("Media: 2 usuarios al día");
+    expect(report).toContain("👥 2 users  ▼ 50%");
+    expect(report).toContain("💬 14 messages  ▼ 50%");
+    expect(report).toContain("Average: 2 users a day");
   });
 
   it("says when there is not enough history", () => {
     activity(1, 2);
     const report = periodReport(store, "year", now);
-    expect(report).toContain("Sin datos suficientes para comparar");
-    expect(report).toMatch(/Tendencia: ▁{11}▇/);
+    expect(report).toContain("Not enough data to compare");
+    expect(report).toMatch(/Trend: ▁{11}▇/);
   });
 });
 
 describe("helpers", () => {
   it("formats changes", () => {
-    expect(formatChange(3, 2)).toBe("  ▲ 50 %");
-    expect(formatChange(1, 2)).toBe("  ▼ 50 %");
-    expect(formatChange(2, 2)).toBe("  = 0 %");
+    expect(formatChange(3, 2)).toBe("  ▲ 50%");
+    expect(formatChange(1, 2)).toBe("  ▼ 50%");
+    expect(formatChange(2, 2)).toBe("  = 0%");
     expect(formatChange(2, 0)).toBe("");
   });
 
