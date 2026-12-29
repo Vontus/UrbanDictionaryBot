@@ -1,22 +1,27 @@
-import $ from "cheerio";
 import { UdDefinition } from "./definition";
+import { attr, findAll, findByClass, parseHtml, textOf, type Element } from "./html";
 import { fetchUd } from "./http";
 
 const cleanUrl = "https://www.urbandictionary.com";
 const defineUrl = `${cleanUrl}/define.php`;
 
-function scrapeDefinition(htmlElement: cheerio.Element): UdDefinition {
-  const word = $(htmlElement).attr("data-word") as string;
-  const defid = $(htmlElement).attr("data-defid");
+function scrapeDefinition(element: Element): UdDefinition {
+  const word = attr(element, "data-word") as string;
+  const defid = attr(element, "data-defid");
   const permalink = `/define.php?term=${encodeURIComponent(word)}${defid ? `&defid=${defid}` : ""}`;
+  const authorLinks = findAll(
+    element,
+    (e) => e.tagName === "a" && attr(e, "data-grow-track") === "ui.click_author",
+  );
+  const [gif] = findByClass(element, "gif").flatMap((e) => findAll(e, (i) => i.tagName === "img"));
   const def = {
-    defid: $(htmlElement).data("defid"),
-    definition: replaceLinks($(htmlElement).find(".meaning")),
-    example: replaceLinks($(htmlElement).find(".example")),
+    defid: defid ? Number(defid) : undefined,
+    definition: textOf(findByClass(element, "meaning"), true),
+    example: textOf(findByClass(element, "example"), true),
     permalink: `${cleanUrl}${permalink}`,
-    author: $(htmlElement).find('a[data-grow-track="ui.click_author"]').text(),
-    word: $(htmlElement).find(".word").text(),
-    gif: $(htmlElement).find(".gif img").attr("src"),
+    author: textOf(authorLinks),
+    word: textOf(findByClass(element, "word")),
+    gif: gif && attr(gif, "src"),
   };
 
   return new UdDefinition(def);
@@ -29,49 +34,30 @@ function requestWeb(page?: number, term?: string): Promise<string> {
   return fetchUd("UD website", url);
 }
 
+const scrapeDefinitions = (page: ReturnType<typeof parseHtml>): UdDefinition[] =>
+  findByClass(page, "definition").map(scrapeDefinition);
+
 export async function getWotds(): Promise<UdDefinition[]> {
-  const html = await requestWeb();
-  const defs: UdDefinition[] = [];
-
-  $(".definition", html).each((_index, element) => {
-    defs.push(scrapeDefinition(element));
-  });
-
-  return defs;
+  return scrapeDefinitions(parseHtml(await requestWeb()));
 }
 
 export async function searchTerm(term: string): Promise<UdDefinition[]> {
-  const html = await requestWeb(1, term);
-  const defs: UdDefinition[] = [];
+  const firstPage = parseHtml(await requestWeb(1, term));
 
-  if ($(".shrug", html).length > 0) {
+  if (findByClass(firstPage, "shrug").length > 0) {
     return [];
   }
 
   let pages = 1;
-  $('a[href*="page="]', html).each((_index, el) => {
-    const href = $(el).attr("href") ?? "";
-    const m = href.match(/[?&]page=(\d+)/);
+  for (const link of findAll(firstPage, (e) => e.tagName === "a")) {
+    const m = attr(link, "href")?.match(/[?&]page=(\d+)/);
     if (m) pages = Math.max(pages, parseInt(m[1]));
-  });
+  }
 
-  for (let page = 1; page <= pages && defs.length < 10; page++) {
-    const pageHtml = page === 1 ? html : await requestWeb(page, term);
-
-    $(".definition", pageHtml).each((_index, element) => {
-      defs.push(scrapeDefinition(element));
-    });
+  const defs = scrapeDefinitions(firstPage);
+  for (let page = 2; page <= pages && defs.length < 10; page++) {
+    defs.push(...scrapeDefinitions(parseHtml(await requestWeb(page, term))));
   }
 
   return defs;
-}
-
-function replaceLinks(element: cheerio.Cheerio): string {
-  element.find("a").each((_index, link) => {
-    $(link).html(`[${$(link).text()}]`);
-  });
-
-  element.find("br").replaceWith("\n");
-
-  return element.text();
 }

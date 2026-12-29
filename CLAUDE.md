@@ -52,7 +52,7 @@ Single long-running Node.js process. `src/index.ts` creates a `TelegramClient`, 
 ```
 src/
 ├── features/
-│   ├── definitions/   # UD API, scraper, http (fetch with retry and logging), cache, formatter, keyboards, templates
+│   ├── definitions/   # UD API, scraper, html (small helpers over parse5), http (fetch with retry and logging), cache, formatter, keyboards, templates
 │   ├── channel/       # WOTD scheduling (croner), sender, store
 │   └── stats/         # SQLite store, text reports, date helpers
 ├── shared/
@@ -68,7 +68,7 @@ src/
 └── util.ts            # isArabic
 ```
 
-**Request flow:** `Poller` calls `getUpdates`, `router.route()` dispatches each update to `UdBot`'s handlers. Messages and inline queries hit `features/definitions/api.ts`, which checks an in-memory `DefinitionCache` (500 terms, 24h), then the UD REST API, then falls back to a cheerio scrape of `urbandictionary.com`.
+**Request flow:** `Poller` calls `getUpdates`, `router.route()` dispatches each update to `UdBot`'s handlers. Messages and inline queries hit `features/definitions/api.ts`, which checks an in-memory `DefinitionCache` (500 terms, 24h), then the UD REST API, then falls back to scraping `urbandictionary.com`.
 
 **Telegram request retries:** `TelegramClient` makes up to 3 quick attempts. If the connection was never established, any method is retried; after that point only methods in `REPEATABLE_METHODS` are, because repeating a send could post a duplicate. `src/index.ts` raises Node's per-address connection timeout from 250ms to 5s so the OS can resend a lost packet.
 
@@ -94,4 +94,4 @@ src/
 
 ## Production dependencies
 
-Only 5 packages ship to the Pi (`npm ci --omit=dev`): `cheerio`, `croner`, `debug`, `lz-string`, `zod`.
+Only 5 packages ship to the Pi (`npm ci --omit=dev`): `croner`, `debug`, `lz-string`, `parse5`, `zod`.
