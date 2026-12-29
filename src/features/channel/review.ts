@@ -63,7 +63,7 @@ async function showNext(client: TelegramClient, chatId: number, notice = ""): Pr
   await replaceScreen(client, chatId, async () => {
     const { message_id } = await client.sendMessage(
       chatId,
-      `${notice}✅ No queda nada por revisar. Mira las próximas con /queue`,
+      `${notice}✅ Nothing left to review. See what is coming with /queue`,
       { parse_mode: "HTML", reply_markup: { inline_keyboard: backButton() } },
     );
     saveReviewMessage(message_id, null);
@@ -101,7 +101,7 @@ async function showWord(
   const def = await UrbanApi.getById(defId);
   if (def === undefined) {
     removeFromQueue(defId);
-    await showNext(client, chatId, `${notice}⚠️ «${encode(word)}» ya no existe en UD, la he quitado\n\n`);
+    await showNext(client, chatId, `${notice}⚠️ “${encode(word)}” no longer exists on UD, so I removed it\n\n`);
     return;
   }
 
@@ -114,7 +114,7 @@ async function showWord(
         remember(await client.sendDocument(chatId, gif));
       } catch (error) {
         logger.error("Review GIF failed:", error);
-        gifError = `\n⚠️ El GIF no funciona: ${encode(describeError(error))}`;
+        gifError = `\n⚠️ The GIF does not work: ${encode(describeError(error))}`;
       }
     }
     remember(
@@ -122,8 +122,8 @@ async function showWord(
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [button("✅ Aceptar", "approve", entry), button("❌ Rechazar", "reject", entry)],
-            ...(gif != null ? [[button("🎞 Quitar GIF", "nogif", entry)]] : []),
+            [button("✅ Approve", "approve", entry), button("❌ Reject", "reject", entry)],
+            ...(gif != null ? [[button("🎞 Remove GIF", "nogif", entry)]] : []),
             ...backButton(),
           ],
         },
@@ -136,7 +136,7 @@ function backButton(): InlineKeyboardMarkup["inline_keyboard"] {
   const previous = getLastReviewed();
   if (previous === undefined) return [];
   const icon = previous.status === "approved" ? "✅" : "❌";
-  return [[button(`↩️ Volver a «${previous.word}» ${icon}`, "back", previous)]];
+  return [[button(`↩️ Back to “${previous.word}” ${icon}`, "back", previous)]];
 }
 
 function controlText(entry: QueuedWotd): string {
@@ -146,19 +146,19 @@ function controlText(entry: QueuedWotd): string {
     const options = listQueue().filter((other) => other.date === date);
     if (options.length > 1) {
       const position = options.findIndex((other) => other.defId === defId) + 1;
-      lines.push(`Opción ${position} de ${options.length} para ese día`);
+      lines.push(`Option ${position} of ${options.length} for that day`);
     }
   }
-  lines.push(`Quedan ${listPending().length} por revisar`);
-  lines.push(`<i>Envíame un GIF para ${gif != null ? "cambiarlo" : "añadírselo"}</i>`);
+  lines.push(`${listPending().length} left to review`);
+  lines.push(`<i>Send me a GIF to ${gif != null ? "replace this one" : "add it"}</i>`);
   return lines.join("\n");
 }
 
 function title(entry: QueuedWotd): string {
   const when =
     entry.date != null
-      ? `⭐ Día especial: ${dayLabel(entry.date)}${occasionLabel(entry)}`
-      : "🔄 Cualquier día";
+      ? `⭐ Special day: ${dayLabel(entry.date)}${occasionLabel(entry)}`
+      : "🔄 Any day";
   return `<b>${encode(entry.word)}</b>\n${when}`;
 }
 
@@ -175,7 +175,7 @@ async function pressButton(
   // Also ignores a second tap, as the word is no longer the one on screen.
   const entry = action === "back" ? getLastReviewed() : getWordInReview();
   if (entry?.defId !== Number(defId) || message == null) {
-    await client.answerCallbackQuery(id, { text: "Ese botón ya no vale. Sigue con /review" });
+    await client.answerCallbackQuery(id, { text: "That button is out of date. Go on with /review" });
     return;
   }
   await client.answerCallbackQuery(id);
@@ -198,7 +198,7 @@ async function pressButton(
     client,
     chatId,
     isLost
-      ? `⚠️ ${dayLabel(date)}${occasionLabel(entry)} se queda sin palabra especial\n\n`
+      ? `⚠️ ${dayLabel(date)}${occasionLabel(entry)} is left without a special word\n\n`
       : "",
   );
 }
@@ -217,7 +217,7 @@ export async function handleReviewGif(client: TelegramClient, message: Message):
     if (entry === undefined) {
       await client.sendMessage(
         message.chat.id,
-        "No hay ninguna palabra en revisión. Empieza con /review",
+        "There is no word under review. Start with /review",
       );
       return;
     }

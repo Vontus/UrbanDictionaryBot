@@ -71,8 +71,8 @@ beforeEach(async () => {
   const problems = await addToQueue([
     { ...word(1), gif: "https://example.com/1.gif" },
     word(2),
-    { ...word(3), date, occasion: "San Valentín" },
-    { ...word(4), date, occasion: "San Valentín" },
+    { ...word(3), date, occasion: "Valentine's Day" },
+    { ...word(4), date, occasion: "Valentine's Day" },
   ]);
   expect(problems).toEqual([]);
 });
@@ -85,19 +85,19 @@ describe("WOTD review", () => {
   it("goes through the special days first, then the rest, skipping spare options", async () => {
     await start();
     expect(sent[0].text).toContain("#WordOfTheDay");
-    expect(last()).toContain("<b>w3</b>\n⭐ Día especial: dom, 14 feb · San Valentín\nOpción 1 de 2");
+    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Sun 14 Feb · Valentine's Day\nOption 1 of 2");
 
     await press("reject:3");
-    expect(last()).toContain("Opción 2 de 2");
+    expect(last()).toContain("Option 2 of 2");
     await press("back:3");
     await press("approve:3");
     expect(statusOf(4)).toBe("skipped");
 
     expect(sent.slice(-2)[0].text).toBe("GIF https://example.com/1.gif");
-    expect(last()).toContain("<b>w1</b>\n🔄 Cualquier día\nQuedan 2 por revisar");
+    expect(last()).toContain("<b>w1</b>\n🔄 Any day\n2 left to review");
     await press("approve:1");
     await press("reject:2");
-    expect(last()).toContain("No queda nada por revisar");
+    expect(last()).toContain("Nothing left to review");
     expect(listQueue().map(({ defId, status }) => [defId, status])).toEqual([
       [3, "approved"],
       [4, "skipped"],
@@ -110,7 +110,7 @@ describe("WOTD review", () => {
     await start();
     await press("reject:3");
     await press("reject:4");
-    expect(sent.some(({ text }) => text.includes("San Valentín se queda sin palabra"))).toBe(true);
+    expect(sent.some(({ text }) => text.includes("Valentine's Day is left without"))).toBe(true);
     expect(last()).toContain("<b>w1</b>");
   });
 
@@ -176,11 +176,11 @@ describe("WOTD review", () => {
 
   it("changes nothing when there is no word for the GIF or it was already posted", async () => {
     await sendGif("file-3");
-    expect(last()).toContain("No hay ninguna palabra en revisión");
+    expect(last()).toContain("There is no word under review");
     await start();
     await saveSentChannelDef({ defId: 3, word: "w3" } as UdDefinition);
     await sendGif("file-3");
-    expect(last()).toContain("No hay ninguna palabra en revisión");
+    expect(last()).toContain("There is no word under review");
     expect(listQueue().some(({ gif }) => gif === "file-3")).toBe(false);
   });
 
@@ -199,7 +199,7 @@ describe("WOTD review", () => {
     setStatus(4, "rejected");
     await start();
     expect(getQueued(3)).toBeUndefined();
-    expect(last()).toContain("El GIF no funciona: wrong file");
+    expect(last()).toContain("The GIF does not work: wrong file");
   });
 });
 
@@ -208,23 +208,23 @@ describe("queueReport", () => {
     for (const id of [1, 2]) setStatus(id, "approved");
     getDatabase().db.exec("UPDATE wotd_queue SET date = '2026-12-31' WHERE def_id = 2");
     expect(queueReport("2026-12-30").split("\n")).toEqual([
-      "🗓 <b>Próximas palabras</b>",
+      "🗓 <b>Upcoming words</b>",
       "",
-      "▫️ mié, 30 dic · <b>w1</b> 🎞",
-      "⭐ jue, 31 dic · <b>w2</b>",
+      "▫️ Wed 30 Dec · <b>w1</b> 🎞",
+      "⭐ Thu 31 Dec · <b>w2</b>",
       "",
-      "⚠️ <b>Días especiales sin palabra</b>",
-      "dom, 14 feb · San Valentín: 2 por revisar",
+      "⚠️ <b>Special days without a word</b>",
+      "Sun 14 Feb · Valentine's Day: 2 to review",
       "",
-      "📝 2 por revisar: /review",
-      "<i>⭐ día especial · 🎞 con GIF</i>",
+      "📝 2 to review: /review",
+      "<i>⭐ special day · 🎞 has a GIF</i>",
     ]);
   });
 
   it("marks the days left to UD before a later special day", () => {
     setStatus(3, "approved");
     const lines = queueReport("2027-02-11").split("\n");
-    expect(lines[2]).toBe("▫️ jue, 11 feb · <i>desde aquí, las de UD</i>");
-    expect(lines[3]).toBe("⭐ dom, 14 feb · <b>w3</b> · San Valentín");
+    expect(lines[2]).toBe("▫️ Thu 11 Feb · <i>UD picks from here</i>");
+    expect(lines[3]).toBe("⭐ Sun 14 Feb · <b>w3</b> · Valentine's Day");
   });
 });

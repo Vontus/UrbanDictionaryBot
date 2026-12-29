@@ -216,7 +216,7 @@ export class UdBot {
           await this.handleError(error as Error);
           await this.client.sendMessage(
             callbackQuery.message.chat.id,
-            "Algo ha fallado. Sigue con /review",
+            "Something went wrong. Go on with /review",
           );
         }
       } else {
@@ -368,7 +368,7 @@ export class UdBot {
 
   async handleReviewCommand({ message }: BotCommand): Promise<void> {
     if (message.chat.type !== "private") {
-      await this.client.sendMessage(message.chat.id, "La revisión se hace en mi chat privado");
+      await this.client.sendMessage(message.chat.id, "Use /review in a private chat with me");
       return;
     }
     await startReview(this.client, message.chat.id);

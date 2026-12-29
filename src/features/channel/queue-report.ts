@@ -15,19 +15,19 @@ export function queueReport(from: string): string {
     approved.flatMap((entry) => (entry.date != null ? [[entry.date, entry]] : [])),
   );
 
-  const lines = ["🗓 <b>Próximas palabras</b>", ""];
-  if (approved.length === 0) lines.push("No hay ninguna aceptada: saldrán las de UD");
+  const lines = ["🗓 <b>Upcoming words</b>", ""];
+  if (approved.length === 0) lines.push("None approved: UD picks will be posted");
   let inGap = false;
   for (let i = 0; undated.length + dated.size > 0; i++) {
     if (i === MAX_DAYS) {
-      lines.push(`… y ${undated.length + dated.size} más`);
+      lines.push(`… and ${undated.length + dated.size} more`);
       break;
     }
     const date = formatDate(addDays(new Date(`${from}T00:00:00`), i));
     const entry = dated.get(date) ?? undated.shift();
     dated.delete(date);
     if (entry !== undefined) lines.push(wordLine(date, entry));
-    else if (!inGap) lines.push(`▫️ ${dayLabel(date)} · <i>desde aquí, las de UD</i>`);
+    else if (!inGap) lines.push(`▫️ ${dayLabel(date)} · <i>UD picks from here</i>`);
     inGap = entry === undefined;
   }
 
@@ -37,17 +37,17 @@ export function queueReport(from: string): string {
   }
   const uncovered = [...special].filter(([, all]) => !all.some((e) => e.status === "approved"));
   if (uncovered.length > 0) {
-    lines.push("", "⚠️ <b>Días especiales sin palabra</b>");
+    lines.push("", "⚠️ <b>Special days without a word</b>");
     for (const [date, all] of uncovered) {
       const options = all.filter(({ status }) => status === "pending").length;
-      const state = options > 0 ? `${options} por revisar` : "todas rechazadas";
+      const state = options > 0 ? `${options} to review` : "all rejected";
       lines.push(`${dayLabel(date)}${occasionLabel(all[0])}: ${state}`);
     }
   }
 
   const pending = listPending().length;
-  lines.push("", pending > 0 ? `📝 ${pending} por revisar: /review` : "📝 Nada por revisar");
-  lines.push("<i>⭐ día especial · 🎞 con GIF</i>");
+  lines.push("", pending > 0 ? `📝 ${pending} to review: /review` : "📝 Nothing to review");
+  lines.push("<i>⭐ special day · 🎞 has a GIF</i>");
   return lines.join("\n");
 }
 
