@@ -108,4 +108,4 @@ A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "o
 
 ## Production dependencies
 
-Only 5 packages ship to the Pi (`npm ci --omit=dev`): `croner`, `debug`, `lz-string`, `parse5`, `zod`.
+Only 5 packages ship to production (`npm ci --omit=dev`): `croner`, `debug`, `lz-string`, `parse5`, `zod`.

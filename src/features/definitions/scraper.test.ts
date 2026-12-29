@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { getWotds, searchTerm } from "./scraper";
+import { UdHttpError } from "./http";
 
 function definitionHtml(id: number, word: string): string {
   return `
@@ -59,9 +60,25 @@ describe("scraper", () => {
     expect(fetchMock.mock.calls[1][0]).toContain("page=2");
   });
 
-  it("searchTerm returns an empty list when there are no results", async () => {
-    mockPages('<div class="shrug">¯\\_(ツ)_/¯</div>');
+  it("searchTerm returns an empty list when the website responds with 404", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(`<html><body>${definitionHtml(99, "unrelated")}</body></html>`, {
+          status: 404,
+        }),
+      ),
+    );
 
     expect(await searchTerm("nope")).toEqual([]);
+  });
+
+  it("searchTerm rethrows non-404 HTTP errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(new Response("Forbidden", { status: 403 })),
+    );
+
+    await expect(searchTerm("foo")).rejects.toThrow(UdHttpError);
   });
 });
