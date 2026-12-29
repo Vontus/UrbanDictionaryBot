@@ -3,7 +3,8 @@ import { isUdOutage } from "../definitions/http";
 import UrbanApi from "../definitions/api";
 import { UdDefinition } from "../definitions/definition";
 import { getShortestUnsentDef, saveSentChannelDef } from "./store";
-import { getCandidates, removeFromQueue } from "./queue";
+import { getCandidates, QueuedWotd, removeFromQueue } from "./queue";
+import { votesLabel } from "./labels";
 import templates from "../definitions/templates";
 import logger from "../../logger";
 import { logChatId } from "../../config";
@@ -11,6 +12,9 @@ import { describeError, withRetry } from "../../shared/retry";
 import { notifyLogChat } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
 import type { Message } from "../../shared/telegram/types";
+
+/** With fewer upvotes, a definition is posted without its votes. */
+const MIN_UPVOTES = 100;
 
 /**
  * Sends the WOTD for `date` (YYYY-MM-DD) to `chatId`. Rejects if the message
@@ -27,7 +31,8 @@ export async function sendWord(
 ): Promise<void> {
   logger.info(`Retrieving WOTD for ${date}...`);
 
-  const defToSend = (await getQueuedDef(client, date)) ?? (await getScrapedDef());
+  const queued = await getQueuedDef(client, date);
+  const defToSend = queued?.def ?? (await getScrapedDef());
 
   if (defToSend === undefined) {
     logger.info("No unsent WOTD found");
@@ -39,7 +44,7 @@ export async function sendWord(
   }
 
   logger.info(`sending wotd '${defToSend.word}' to ${chatId}`);
-  await withRetry("WOTD message", () => sendWordText(client, chatId, defToSend));
+  await withRetry("WOTD message", () => sendWordText(client, chatId, defToSend, queued?.entry));
 
   // Only mark the word as sent once Telegram has confirmed the message.
   if (saveWotd) {
@@ -66,8 +71,10 @@ export function sendWordText(
   client: TelegramClient,
   chatId: number | string,
   def: UdDefinition,
+  entry?: QueuedWotd,
 ): Promise<Message> {
-  const text = templates.definition(def) + "\n\n#WordOfTheDay";
+  const votes = (entry?.upvotes ?? 0) >= MIN_UPVOTES ? `${votesLabel(entry)}\n\n` : "";
+  const text = `${templates.definition(def)}\n\n${votes}#WordOfTheDay`;
   return client.sendMessage(chatId, text, { parse_mode: "HTML", disable_web_page_preview: true });
 }
 
@@ -80,8 +87,9 @@ async function getScrapedDef(): Promise<UdDefinition | undefined> {
 async function getQueuedDef(
   client: TelegramClient,
   date: string,
-): Promise<UdDefinition | undefined> {
-  for (const { defId, word, gif } of getCandidates(date)) {
+): Promise<{ def: UdDefinition; entry: QueuedWotd } | undefined> {
+  for (const entry of getCandidates(date)) {
+    const { defId, word, gif } = entry;
     let def: UdDefinition | undefined;
     try {
       def = await withRetry("Queued WOTD", () => UrbanApi.getById(defId), {
@@ -97,7 +105,7 @@ async function getQueuedDef(
     }
     if (def !== undefined) {
       def.gif = gif ?? undefined;
-      return def;
+      return { def, entry };
     }
     removeFromQueue(defId);
     await notifyLogChat(client, `Queued WOTD '${word}' (${defId}) was deleted from UD, skipping it`);

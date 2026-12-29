@@ -10,15 +10,17 @@ import type {
   Message,
 } from "../../shared/telegram/types";
 import { nextPostDate } from ".";
-import { dayLabel, occasionLabel } from "./labels";
+import { dayLabel, occasionLabel, votesLabel } from "./labels";
 import { nextToReview, planDays } from "./plan";
 import { queueScreen } from "./queue-report";
-import { Action, parseReviewButton, reviewButton } from "./review-button";
+import { Action, isReason, parseReviewButton, REASONS, reviewButton } from "./review-button";
 import {
+  addReason,
   forgetReviewMessages,
   getLastReviewed,
   getQueued,
   getReviewMessages,
+  getWordOfMessage,
   getWordOnScreen,
   listPending,
   listQueue,
@@ -52,8 +54,16 @@ export function startReview(client: TelegramClient, chatId: number): Promise<voi
   return inOrder(() => showNext(client, chatId));
 }
 
-/** Replaces the screen with the next word, below `notice` if there is one. */
-async function showNext(client: TelegramClient, chatId: number, notice = ""): Promise<void> {
+/**
+ * Replaces the screen with the next word, below `notice` if there is one. If a
+ * word has just been rejected, it also asks why.
+ */
+async function showNext(
+  client: TelegramClient,
+  chatId: number,
+  notice = "",
+  rejected?: QueuedWotd,
+): Promise<void> {
   const next = nextToReview(nextPostDate());
   // Stays on the same word, unless another day has become more urgent.
   const onScreen = getWordOnScreen();
@@ -63,16 +73,73 @@ async function showNext(client: TelegramClient, chatId: number, notice = ""): Pr
     (onScreen.expires == null) === (next?.expires == null);
   const entry = isSameTurn ? onScreen : next;
   if (entry !== undefined) {
-    await showWord(client, chatId, entry, notice);
+    await showWord(client, chatId, entry, notice, rejected);
     return;
   }
   await replaceScreen(client, chatId, async () => {
+    await askReason(client, chatId, rejected);
     const { message_id } = await client.sendMessage(
       chatId,
       `${notice}✅ Nothing left to review. See what is coming with /queue`,
       { parse_mode: "HTML", reply_markup: { inline_keyboard: backButton() } },
     );
     saveReviewMessage(message_id, null);
+  });
+}
+
+/** Goes before the word, so that the last message is always about the one on screen. */
+async function askReason(
+  client: TelegramClient,
+  chatId: number,
+  rejected?: QueuedWotd,
+): Promise<void> {
+  if (rejected === undefined) return;
+  const reasons = Object.entries(REASONS).map(([action, text]) =>
+    button(text, action as Action, rejected),
+  );
+  const { message_id } = await client.sendMessage(
+    chatId,
+    `❌ Rejected “${encode(rejected.word)}”. Why?\n<i>Optional. You can also reply to this message</i>`,
+    {
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: [reasons.slice(0, 2), reasons.slice(2)] },
+    },
+  );
+  saveReviewMessage(message_id, rejected.defId);
+}
+
+/** Leaves the reason in the message that asked for it, without its buttons. */
+async function showReason(
+  client: TelegramClient,
+  chatId: number,
+  messageId: number,
+  defId: number,
+): Promise<void> {
+  const { word, reason } = getQueued(defId) as QueuedWotd;
+  await client.editMessageText(`❌ Rejected “${encode(word)}”: ${encode(reason ?? "")}`, {
+    chat_id: chatId,
+    message_id: messageId,
+    parse_mode: "HTML",
+  });
+}
+
+/**
+ * Saves a reply to the question of why a word was rejected. False if the message
+ * is not one.
+ */
+export async function handleReviewReply(
+  client: TelegramClient,
+  message: Message,
+): Promise<boolean> {
+  const { text, reply_to_message: question } = message;
+  if (text == null || text.startsWith("/") || question == null) return false;
+  return inOrder(async () => {
+    const entry = getWordOfMessage(question.message_id);
+    if (entry === undefined || !addReason(entry.defId, text)) return false;
+    // So that the reply is deleted along with the word on screen.
+    saveReviewMessage(message.message_id, getWordOnScreen()?.defId ?? null);
+    await showReason(client, message.chat.id, question.message_id, entry.defId);
+    return true;
   });
 }
 
@@ -102,18 +169,21 @@ async function showWord(
   chatId: number,
   entry: QueuedWotd,
   notice = "",
+  rejected?: QueuedWotd,
 ): Promise<void> {
   const { defId, word, gif } = entry;
   const def = await UrbanApi.getById(defId);
   if (def === undefined) {
     removeFromQueue(defId);
-    await showNext(client, chatId, `${notice}⚠️ “${encode(word)}” no longer exists on UD, so I removed it\n\n`);
+    const removed = `⚠️ “${encode(word)}” no longer exists on UD, so I removed it\n\n`;
+    await showNext(client, chatId, notice + removed, rejected);
     return;
   }
 
   await replaceScreen(client, chatId, async () => {
+    await askReason(client, chatId, rejected);
     const remember = ({ message_id }: Message): void => saveReviewMessage(message_id, defId);
-    remember(await sendWordText(client, chatId, def));
+    remember(await sendWordText(client, chatId, def, entry));
     let gifError = "";
     if (gif != null) {
       try {
@@ -175,6 +245,7 @@ function backButton(): InlineKeyboardMarkup["inline_keyboard"] {
 function controlText(entry: QueuedWotd): string {
   const { defId, gif } = entry;
   const lines = [title(entry)];
+  if (entry.upvotes != null) lines.push(votesLabel(entry));
   if (entry.status === "approved") lines.push("✅ Already approved");
   const options = optionsOf(entry);
   if (entry.status === "pending" && options.length > 1) {
@@ -221,6 +292,14 @@ async function pressButton(
       parse_mode: "HTML",
       reply_markup,
     });
+    return;
+  }
+  if (message != null && isReason(action)) {
+    await client.answerCallbackQuery(id);
+    // Without the emoji.
+    if (addReason(defId, REASONS[action].replace(/^\S+ /, ""))) {
+      await showReason(client, message.chat.id, message.message_id, defId);
+    }
     return;
   }
   // Also ignores a second tap, as the word is no longer the one on screen.
@@ -270,6 +349,7 @@ async function pressButton(
       : entry.status === "approved" && action === "reject"
         ? `🗑 “${encode(entry.word)}” will not be posted\n\n`
         : "",
+    action === "approve" ? undefined : entry,
   );
 }
 

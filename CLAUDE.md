@@ -86,11 +86,13 @@ src/
 ```bash
 export DATA_PATH=... BOT_TOKEN=unused
 node dist/wotd-queue.js add < batch.json   # all or nothing
+node dist/wotd-queue.js votes < votes.json # [{ "defId": 1, "up": 120, "down": 8 }]
 node dist/wotd-queue.js list
+node dist/wotd-queue.js reject "<reason>" <defId>...
 node dist/wotd-queue.js remove <defId>...
 ```
 
-A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "occasion": "…", "expires": "YYYY-MM-DD", "gif": "https://…" }`. `expires` is the last day to post a word about a current topic, and cannot be combined with `date`. Never commit batches, credentials or details of any specific deployment.
+A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "occasion": "…", "expires": "YYYY-MM-DD", "gif": "https://…", "votes": { "up": 120, "down": 8 } }`. The votes are the ones on the website when the batch was prepared, since the API always gives 0. `/review` shows them, and the channel only from 100 upvotes. `expires` is the last day to post a word about a current topic, and cannot be combined with `date`. Never commit batches, credentials or details of any specific deployment.
 
 **Persistent storage:** `bot.db` in `DATA_PATH`, using the built-in `node:sqlite` (Node 22.13+; still experimental in Node 22). `daily` has one row per date, user and interaction type; `sent_defs` has every definition posted to the channel; `wotd_queue` has the words waiting to be posted. To change the schema, add a step at the end of `steps` in `src/database.ts`; never edit one already released. The first steps import the legacy `stats/YYYY-MM-DD.json` and `channel.json`, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `bot.db-wal` too.
 
@@ -104,7 +106,7 @@ A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "o
 | `/wotd` | Sends WOTD preview to the log chat without saving |
 | `/wotd ch` / `/wotd channel` | Posts to the configured channel and records the def ID |
 | `/wotd <chatId>` | Posts WOTD to an arbitrary chat ID |
-| `/review` | Private chat only. Shows each pending word as in the channel, with buttons to approve or reject it, starting with the first day without a word. The options for a special day are browsed with numbered buttons. Sending a GIF, or a link to one, puts it on that word. Each word replaces the messages of the previous one, and a button goes back to it |
+| `/review` | Private chat only. Shows each pending word as in the channel, with buttons to approve or reject it, and optionally say why it was rejected, with a button or replying to the question, starting with the first day without a word. The options for a special day are browsed with numbered buttons. Sending a GIF, or a link to one, puts it on that word. Each word replaces the messages of the previous one, and a button goes back to it |
 | `/queue` | Has buttons to open an approved word, to withdraw it or change its GIF. Lists the words of the coming days, until when there are words and special days, and the special days without a word |
 
 ## Production dependencies
