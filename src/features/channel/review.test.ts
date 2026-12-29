@@ -307,17 +307,13 @@ describe("reasons for rejecting", () => {
 });
 
 describe("votes", () => {
-  it("are always in the review, but in the word only from 100 upvotes", async () => {
-    expect(saveVotes([{ defId: 1, up: 99, down: 3 }, { defId: 3, up: 100, down: 20 }])).toEqual([]);
+  it("are in the review, but not in the word as posted", async () => {
+    expect(saveVotes([{ defId: 3, up: 100, down: 20 }])).toEqual([]);
     setStatus(3, "approved");
     await press("open:3");
-    expect(sent[0].text).toMatch(/👍 100 · 👎 20\n\n#WordOfTheDay$/);
-    expect(last()).toContain("👍 100 · 👎 20");
-    sent = [];
-    setStatus(1, "approved");
-    await press("open:1");
+    expect(sent[0].text).toMatch(/#WordOfTheDay$/);
     expect(sent[0].text).not.toContain("👍");
-    expect(last()).toContain("👍 99 · 👎 3");
+    expect(last()).toContain("👍 100 · 👎 20");
   });
 
   it("are left out when unknown", async () => {
