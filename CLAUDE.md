@@ -35,8 +35,8 @@ Copy `.env.example` to `.env`. The only required variable is `BOT_TOKEN`. All ot
 | `LOG_CHAT_ID` + `ADMIN_ID` | Enables error logging and admin commands in a private Telegram chat |
 | `CHANNEL_ID` + `CHANNEL_POST_TIME` | Enables scheduled Word of the Day posts to a channel; `ONSTART` fires immediately on boot |
 | `WOTD_ANNOUNCEMENT_TIME` | Preview of next WOTD sent to log chat before posting; `ONSTART` fires immediately on boot |
-| `STATS_POST_TIME` | Cron expression to auto-post daily stats to the log chat |
-| `DATA_PATH` | Directory for persistent JSON storage (default: `./data/`) |
+| `STATS_POST_TIME` | Cron expression to auto-post yesterday's stats to the log chat, plus the weekly summary on Mondays |
+| `DATA_PATH` | Directory for persistent storage (default: `./data/`) |
 | `CHANNEL_LINK` | URL shown on the inline keyboard "Urban Dictionary Channel" button |
 | `MAX_CHANNEL_DEFS` | How many sent definition IDs to keep to avoid reposting (default: 10) |
 | `MESSAGE_CHARACTER_LIMIT` | Max message length before replacing the definition with a permalink fallback (default: 4096) |
@@ -54,7 +54,7 @@ src/
 ├── features/
 │   ├── definitions/   # UD API, scraper, http (fetch with retry and logging), cache, formatter, keyboards, templates
 │   ├── channel/       # WOTD scheduling (croner), sender, store
-│   └── stats/         # Aggregator, file store, date helpers
+│   └── stats/         # SQLite store, text reports, date helpers
 ├── shared/
 │   ├── log-context.ts # Tags log lines with the update being handled
 │   ├── retry.ts       # isTransientError, isConnectError, describeError, withRetry (backoff)
@@ -80,13 +80,14 @@ src/
 
 **WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` compares against `data/channel.json`. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the def ID is saved only after Telegram confirms the message.
 
-**Persistent storage:** JSON files in `DATA_PATH`. `channel.json` holds `{ sentDefIds: number[] }`. Stats are stored per day as `stats/YYYY-MM-DD.json`; `features/stats/index.ts` queues every read and write, since overlapping updates would lose data.
+**Persistent storage:** files in `DATA_PATH`. `channel.json` holds `{ sentDefIds: number[] }`. Stats live in `stats.db` (built-in `node:sqlite`, Node 22.13+; still experimental in Node 22), one row per date, user and interaction type. When the database is first created it imports the legacy `stats/YYYY-MM-DD.json` files, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `stats.db-wal` too.
 
 **Admin commands** (sent in `LOG_CHAT_ID` by `ADMIN_ID`):
 
 | Command | Behavior |
 |---|---|
 | `/stats [YYYY-MM-DD]` | Posts stats for the given date (defaults to today) |
+| `/stats week` / `month` / `year` | Posts the last 7, 30 or 365 complete days, compared with the period before |
 | `/wotd` | Sends WOTD preview to the log chat without saving |
 | `/wotd ch` / `/wotd channel` | Posts to the configured channel and records the def ID |
 | `/wotd <chatId>` | Posts WOTD to an arbitrary chat ID |

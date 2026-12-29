@@ -1,24 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { addStats, getStatsFrom, InteractionType } from ".";
-import { readDay, writeDay } from "./store";
-import type { IStatsData } from "./types";
-
-vi.mock("./store", () => ({ readDay: vi.fn(), writeDay: vi.fn() }));
-
-const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 1));
-let stored: IStatsData[];
-
-beforeEach(() => {
-  stored = [];
-  vi.mocked(readDay).mockImplementation(async () => {
-    await tick();
-    return stored;
-  });
-  vi.mocked(writeDay).mockImplementation(async (_date, data) => {
-    await tick();
-    stored = data;
-  });
-});
+import { describe, it, expect, vi } from "vitest";
+import { addStats, getDayReport, InteractionType, isPeriod } from ".";
+import { StatsStore } from "./store";
 
 describe("stats", () => {
   it("counts every interaction when several arrive at once", async () => {
@@ -27,19 +9,21 @@ describe("stats", () => {
       addStats(1, InteractionType.Message),
       addStats(2, InteractionType.ButtonClick),
     ]);
-    expect(await getStatsFrom(new Date())).toEqual({
-      messages: 2,
-      "button-clicks": 1,
-      "unique-users": 2,
-    });
+    const report = getDayReport(new Date());
+    expect(report).toContain("👥 2 usuarios");
+    expect(report).toContain("💬 2 mensajes");
+    expect(report).toContain("🔘 1 clic");
   });
 
-  it("reports a failed write and keeps working", async () => {
-    vi.mocked(writeDay).mockRejectedValueOnce(new Error("disk full"));
-    const failed = addStats(1, InteractionType.Message);
-    const next = addStats(2, InteractionType.Message);
-    await expect(failed).rejects.toThrow("disk full");
-    await next;
-    expect(stored.map((s) => s.userId)).toEqual([2]);
+  it("rejects instead of throwing when a write fails", async () => {
+    vi.spyOn(StatsStore.prototype, "add").mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    await expect(addStats(1, InteractionType.Message)).rejects.toThrow("disk full");
+  });
+
+  it("recognizes periods", () => {
+    expect(isPeriod("week")).toBe(true);
+    expect(isPeriod("toString")).toBe(false);
   });
 });

@@ -5,6 +5,7 @@ import { route } from "./shared/telegram/router";
 import { UdBot } from "./ud-bot";
 import { init as initChannel } from "./features/channel";
 import logger from "./logger";
+import { runSafely } from "./shared/telegram/safe";
 import { botToken } from "./config";
 
 // By default Node gives up on an address after 250ms, before the OS resends a
@@ -23,6 +24,7 @@ const poller = new Poller(
 
 const start = async (): Promise<void> => {
   await bot.logToTelegram("Bot started");
+  await runSafely(client, "Opening stats", () => bot.openStats());
   // Before initChannel: an ONSTART post may spend minutes retrying.
   poller.start();
   await initChannel(client);

@@ -4,6 +4,9 @@
   "license": "MIT",
   "version": "0.1.0",
   "description": "An Urban Dictionary bot for Telegram",
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "build": "tsc",
     "test": "vitest run",

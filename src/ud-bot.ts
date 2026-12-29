@@ -13,12 +13,13 @@ import { BotCommand } from "./bot-command";
 import strings from "./strings";
 import {
   addStats,
-  getStatsFrom,
+  getDayReport,
+  getPeriodReport,
+  initStats,
   InteractionType,
+  isPeriod,
   yesterday,
   parseDate,
-  isSameDay,
-  formatDate,
 } from "./features/stats";
 import { sendWord as sendChannelWord } from "./features/channel/sender";
 import { UdApiNotAvailableError } from "./exceptions/UdApiNotAvailableError";
@@ -62,8 +63,16 @@ export class UdBot {
       logger.log(`Scheduling posting stats at ${statsPostTime}`);
       const chatId = logChatId;
       new Cron(statsPostTime, () =>
-        runSafely(this.client, "Stats post", () => this.sendStats(chatId, yesterday())),
+        runSafely(this.client, "Stats post", () => this.postStats(chatId)),
       );
+    }
+  }
+
+  /** Run at startup, so the first user does not wait for the import. */
+  async openStats(): Promise<void> {
+    const skipped = initStats();
+    if (skipped.length > 0) {
+      await notifyLogChat(this.client, `Unreadable stats files, not imported: ${skipped.join(", ")}`);
     }
   }
 
@@ -317,6 +326,12 @@ export class UdBot {
   async handleStatsCommand(command: BotCommand): Promise<void> {
     const { dateFormat, wrongDateFormat } = strings.commands.stats;
     const from = command.args[0];
+
+    if (from != null && isPeriod(from)) {
+      await this.sendStats(command.message.chat.id, getPeriodReport(from));
+      return;
+    }
+
     const fromDate = from != null ? parseDate(from) : new Date();
 
     if (fromDate == null) {
@@ -327,15 +342,19 @@ export class UdBot {
       return;
     }
 
-    await this.sendStats(command.message.chat.id, fromDate);
+    await this.sendStats(command.message.chat.id, getDayReport(fromDate));
   }
 
-  async sendStats(chatId: number | string, date: Date): Promise<void> {
-    const message = isSameDay(date, new Date())
-      ? "Today's Stats:"
-      : "Stats from " + formatDate(date);
-    const stats = await getStatsFrom(date);
-    await this.client.sendMessage(chatId, message + "\n\n" + JSON.stringify(stats, null, 2));
+  /** Yesterday's stats, plus the finished week on Mondays. */
+  async postStats(chatId: number | string): Promise<void> {
+    await this.sendStats(chatId, getDayReport(yesterday()));
+    if (new Date().getDay() === 1) {
+      await this.sendStats(chatId, getPeriodReport("week"));
+    }
+  }
+
+  async sendStats(chatId: number | string, report: string): Promise<void> {
+    await this.client.sendMessage(chatId, report, { parse_mode: "HTML" });
   }
 
   async handleStartCommand(command: BotCommand): Promise<void> {

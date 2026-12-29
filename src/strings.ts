@@ -24,9 +24,9 @@ export default {
     about:
       'Bot powered by @Vontus.\n\nCheck out the <a href="https://github.com/Vontus/UrbanDictionaryBot">source code</a> here.',
     stats: {
-      dateFormat: "YYYY-MM-DD",
+      dateFormat: "YYYY-MM-DD, week, month or year",
       wrongDateFormat:
-        "Uh-oh, {0} doesn’t fit the date format. Use {1} instead!",
+        "Uh-oh, {0} doesn’t fit the format. Use {1} instead!",
       wrongDateOrder:
         "Time travel? The second date should be after the first. Try again!",
     },
