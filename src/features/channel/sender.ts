@@ -1,6 +1,9 @@
 import { getWotds } from "../definitions/scraper";
 import { isUdOutage } from "../definitions/http";
-import { getFirstUnsentDef, saveSentChannelDef } from "./store";
+import UrbanApi from "../definitions/api";
+import { UdDefinition } from "../definitions/definition";
+import { getShortestUnsentDef, saveSentChannelDef } from "./store";
+import { getCandidates, removeFromQueue } from "./queue";
 import templates from "../definitions/templates";
 import logger from "../../logger";
 import { logChatId } from "../../config";
@@ -9,8 +12,8 @@ import { notifyLogChat } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
 
 /**
- * Sends the first unsent WOTD to `chatId`. Rejects if the message could not be
- * sent, so callers must handle the error.
+ * Sends the WOTD for `date` (YYYY-MM-DD) to `chatId`. Rejects if the message
+ * could not be sent, so callers must handle the error.
  *
  * Retrying may occasionally post a duplicate: a connection can drop after
  * Telegram has processed the message. Accepted in exchange for not losing posts.
@@ -19,11 +22,11 @@ export async function sendWord(
   client: TelegramClient,
   chatId: string,
   saveWotd: boolean,
+  date: string,
 ): Promise<void> {
-  logger.info("Retrieving current WOTD...");
+  logger.info(`Retrieving WOTD for ${date}...`);
 
-  const scrapedDefinitions = await withRetry("WOTD scrape", getWotds, { shouldRetry: isUdOutage });
-  const defToSend = await getFirstUnsentDef(scrapedDefinitions);
+  const defToSend = (await getQueuedDef(client, date)) ?? (await getScrapedDef());
 
   if (defToSend === undefined) {
     logger.info("No unsent WOTD found");
@@ -58,4 +61,38 @@ export async function sendWord(
       );
     }
   }
+}
+
+async function getScrapedDef(): Promise<UdDefinition | undefined> {
+  const defs = await withRetry("WOTD scrape", getWotds, { shouldRetry: isUdOutage });
+  return getShortestUnsentDef(defs);
+}
+
+/** The next queued definition, or undefined if there is none or the API is down. */
+async function getQueuedDef(
+  client: TelegramClient,
+  date: string,
+): Promise<UdDefinition | undefined> {
+  for (const { defId, word, gif } of getCandidates(date)) {
+    let def: UdDefinition | undefined;
+    try {
+      def = await withRetry("Queued WOTD", () => UrbanApi.getById(defId), {
+        shouldRetry: isUdOutage,
+      });
+    } catch (error) {
+      logger.error("Queued WOTD failed:", error);
+      await notifyLogChat(
+        client,
+        `Could not get queued WOTD '${word}', using the website instead: ${describeError(error)}`,
+      );
+      return undefined;
+    }
+    if (def !== undefined) {
+      def.gif = gif ?? undefined;
+      return def;
+    }
+    removeFromQueue(defId);
+    await notifyLogChat(client, `Queued WOTD '${word}' (${defId}) was deleted from UD, skipping it`);
+  }
+  return undefined;
 }

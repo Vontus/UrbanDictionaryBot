@@ -52,7 +52,7 @@ Single long-running Node.js process. `src/index.ts` creates a `TelegramClient`, 
 src/
 ├── features/
 │   ├── definitions/   # UD API, scraper, html (small helpers over parse5), http (fetch with retry and logging), cache, formatter, keyboards, templates
-│   ├── channel/       # WOTD scheduling (croner), sender, history of sent definitions
+│   ├── channel/       # WOTD scheduling (croner), sender, queue and history of sent definitions
 │   └── stats/         # SQLite store, text reports, date helpers
 ├── shared/
 │   ├── log-context.ts # Tags log lines with the update being handled
@@ -63,6 +63,7 @@ src/
 ├── database.ts        # Opens bot.db, runs its upgrade steps, imports the legacy JSON files
 ├── config.ts          # zod schema — validates all env vars at startup
 ├── index.ts           # Entry point
+├── wotd-queue.ts      # Command line script to manage the WOTD queue
 ├── logger.ts          # debug-based logger
 ├── strings.ts         # User-facing text
 └── util.ts            # isArabic
@@ -78,9 +79,20 @@ src/
 
 **Inline keyboard navigation:** Callback data is `{term}_{position}` compressed with `lz-string` → base64. `parseButtonClick` in `features/definitions/keyboards.ts` splits on the last `_` to get term and position, then re-fetches (hits cache). Navigation wraps cyclically.
 
-**WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` skips every definition already in the `sent_defs` table, so none is ever repeated. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the definition is saved only after Telegram confirms the message.
+**WOTD channel feature:** `features/channel/` — posts the queued word dated that day, else the oldest undated one, else (empty queue or UD API down) the shortest one on the UD homepage, scraped by `getWotds()`. Definitions already in the `sent_defs` table are skipped, so none is ever repeated. Previews show the word for the next post's date, and the scheduled one warns when fewer than 5 undated words are left. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the definition is saved only after Telegram confirms the message.
 
-**Persistent storage:** `bot.db` in `DATA_PATH`, using the built-in `node:sqlite` (Node 22.13+; still experimental in Node 22). `daily` has one row per date, user and interaction type; `sent_defs` has every definition posted to the channel. To change the schema, add a step at the end of `steps` in `src/database.ts`; never edit one already released. The first steps import the legacy `stats/YYYY-MM-DD.json` and `channel.json`, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `bot.db-wal` too.
+**WOTD queue:** the `wotd_queue` table holds only the UD definition number, word, optional date and optional GIF link; the text is fetched from UD when posting. Manage it with the compiled script, which can run while the bot does. It needs `DATA_PATH` and any `BOT_TOKEN`:
+
+```bash
+export DATA_PATH=... BOT_TOKEN=unused
+node dist/wotd-queue.js add < batch.json   # all or nothing
+node dist/wotd-queue.js list
+node dist/wotd-queue.js remove <defId>...
+```
+
+A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "gif": "https://…" }`. This repository is public: never commit batches, nor anything about access to the production server.
+
+**Persistent storage:** `bot.db` in `DATA_PATH`, using the built-in `node:sqlite` (Node 22.13+; still experimental in Node 22). `daily` has one row per date, user and interaction type; `sent_defs` has every definition posted to the channel; `wotd_queue` has the words waiting to be posted. To change the schema, add a step at the end of `steps` in `src/database.ts`; never edit one already released. The first steps import the legacy `stats/YYYY-MM-DD.json` and `channel.json`, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `bot.db-wal` too.
 
 **Admin commands** (sent in `LOG_CHAT_ID` by `ADMIN_ID`):
 

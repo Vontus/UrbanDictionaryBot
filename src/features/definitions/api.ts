@@ -1,6 +1,6 @@
 import { UdDefinition } from "./definition";
 import { DefinitionCache } from "./cache";
-import { fetchUd } from "./http";
+import { fetchUd, UdHttpError } from "./http";
 import { searchTerm } from "./scraper";
 import { udApiResponseSchema } from "./ud-api-schema";
 import { UdApiNotAvailableError } from "../../exceptions/UdApiNotAvailableError";
@@ -36,6 +36,17 @@ export default {
       cache.set(term, definitions);
     }
     return definitions;
+  },
+
+  /** The definition with that number, or undefined if it no longer exists. */
+  async getById(defId: number): Promise<UdDefinition | undefined> {
+    try {
+      const definitions = await udRequest("define", { defid: String(defId) });
+      return definitions.find((def) => def.defId === defId);
+    } catch (error) {
+      if (error instanceof UdHttpError && error.status === 404) return undefined;
+      throw error;
+    }
   },
 
   async random(): Promise<UdDefinition[]> {

@@ -30,10 +30,11 @@ export function openDatabase(folder: string): OpenedDatabase {
 
   const db = new DatabaseSync(file);
   try {
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
+    // The bot and the queue script may write at the same time: wait, don't fail.
+    db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
     const skippedFiles: string[] = [];
     // Each step runs once. Add new ones at the end and never reorder them.
-    const steps = [createStats, createSentDefs];
+    const steps = [createStats, createSentDefs, createWotdQueue];
     const { user_version: version } = db.prepare("PRAGMA user_version").get() as {
       user_version: number;
     };
@@ -138,4 +139,17 @@ function createSentDefs(db: DatabaseSync, folder: string, skippedFiles: string[]
   }
   const insert = db.prepare("INSERT OR IGNORE INTO sent_defs (def_id) VALUES (?)");
   for (const id of ids as number[]) insert.run(id);
+}
+
+function createWotdQueue(db: DatabaseSync): void {
+  // `id` keeps the order in which words were added. `word` is plain text.
+  db.exec(`
+    CREATE TABLE wotd_queue (
+      id INTEGER PRIMARY KEY,
+      def_id INTEGER NOT NULL UNIQUE,
+      word TEXT NOT NULL,
+      date TEXT,
+      gif TEXT
+    )
+  `);
 }

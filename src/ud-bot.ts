@@ -21,6 +21,8 @@ import {
   statsKeyboard,
   yesterday,
 } from "./features/stats";
+import { formatDate } from "./features/stats/date";
+import { nextPostDate } from "./features/channel";
 import { sendWord as sendChannelWord } from "./features/channel/sender";
 import { getDatabase } from "./database";
 import { UdApiNotAvailableError } from "./exceptions/UdApiNotAvailableError";
@@ -327,7 +329,8 @@ export class UdBot {
       }
     }
 
-    await sendChannelWord(this.client, chatId, saveWord);
+    const date = saveWord ? formatDate(new Date()) : nextPostDate();
+    await sendChannelWord(this.client, chatId, saveWord, date);
   }
 
   async handleStatsCommand(command: BotCommand): Promise<void> {

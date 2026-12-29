@@ -1,9 +1,22 @@
 import { Cron } from "croner";
 import { sendWord } from "./sender";
+import { countUndated } from "./queue";
+import { formatDate } from "../stats/date";
 import logger from "../../logger";
 import { channelId, channelPostTime, logChatId, wotdAnnouncementTime } from "../../config";
-import { runSafely } from "../../shared/telegram/safe";
+import { notifyLogChat, runSafely } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
+
+const LOW_QUEUE = 5;
+
+/** The day of the next channel post, which is the one a preview must show. */
+export function nextPostDate(): string {
+  const next =
+    channelPostTime != null && channelPostTime !== "ONSTART"
+      ? new Cron(channelPostTime).nextRun()
+      : null;
+  return formatDate(next ?? new Date());
+}
 
 export async function init(client: TelegramClient): Promise<void> {
   if (channelId == null) {
@@ -20,13 +33,17 @@ export async function init(client: TelegramClient): Promise<void> {
   const previewChatId = logChatId;
 
   if (wotdAnnouncementTime != null && previewChatId != null) {
-    await schedule(client, "WOTD announcement", wotdAnnouncementTime, () =>
-      sendWord(client, previewChatId, false),
-    );
+    await schedule(client, "WOTD announcement", wotdAnnouncementTime, async () => {
+      await sendWord(client, previewChatId, false, nextPostDate());
+      const left = countUndated();
+      if (left < LOW_QUEUE) {
+        await notifyLogChat(client, `WOTD queue is running low: ${left} undated words left`);
+      }
+    });
   }
 
   await schedule(client, "WOTD channel post", channelPostTime, () =>
-    sendWord(client, postChatId, true),
+    sendWord(client, postChatId, true, formatDate(new Date())),
   );
 }
 
