@@ -174,3 +174,32 @@ describe("WOTD review access", () => {
     expect(sendMessage.mock.lastCall?.[1]).toContain("no word under review");
   });
 });
+
+describe("/admin", () => {
+  const sendMessage = vi.fn().mockResolvedValue({});
+  const send = (userId: number, chatId: number, type: string): Promise<void> =>
+    new UdBot({ sendMessage } as unknown as TelegramClient).routeMessage({
+      text: "/admin",
+      chat: { id: chatId, type },
+      from: { id: userId },
+    } as unknown as Message);
+
+  it.each([
+    ["a private chat", 99, "private"],
+    ["the log chat", 12345, "supergroup"],
+  ])("lists the commands to the admin in %s", async (_name, chatId, type) => {
+    sendMessage.mockClear();
+    await send(99, chatId, type);
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+      chatId,
+      expect.stringMatching(/Word of the day[^]*\/review[^]*Stats[^]*\/stats/),
+      { parse_mode: "HTML" },
+    );
+  });
+
+  it("shows anyone else the normal help", async () => {
+    sendMessage.mockClear();
+    await send(5, 5, "private");
+    expect(sendMessage.mock.lastCall?.[1]).toContain("go-to for English slang");
+  });
+});

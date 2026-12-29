@@ -98,6 +98,7 @@ A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "o
 
 | Command | Behavior |
 |---|---|
+| `/admin` | Lists these commands by category. They are not published in BotFather, so add new ones to `strings.commands.admin` too |
 | `/stats [YYYY-MM-DD]` | Posts stats for the given date (defaults to today), with buttons to switch day or period. The scheduled posts have no buttons |
 | `/stats week` / `month` / `year` | Posts the last 7, 30 or 365 complete days, compared with the period before |
 | `/wotd` | Sends WOTD preview to the log chat without saving |
