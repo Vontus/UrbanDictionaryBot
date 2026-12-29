@@ -1,0 +1,225 @@
+import { z } from "zod";
+import { getDatabase } from "../../database";
+import UrbanApi from "../definitions/api";
+import encode from "../definitions/encoder";
+import { formatDate, parseDate } from "../stats/date";
+import { describeError } from "../../shared/retry";
+
+export interface QueuedWotd {
+  defId: number;
+  word: string;
+  /** YYYY-MM-DD. Posted only on that day; without it, on the first free day. */
+  date: string | null;
+  /** What is special about `date`, shown when reviewing. */
+  occasion: string | null;
+  /** A link, or the Telegram file id of a GIF sent to this bot. */
+  gif: string | null;
+  status: Status;
+}
+
+/** Only approved words are posted. Skipped: another one was approved for its date. */
+export type Status = "pending" | "approved" | "rejected" | "skipped";
+
+const batchSchema = z
+  .array(
+    z
+      .object({
+        defId: z.number().int().positive(),
+        word: z.string().min(1),
+        date: z
+          .string()
+          .refine((date) => parseDate(date) != null, "must be a real date as YYYY-MM-DD")
+          .nullish()
+          .transform((date) => date ?? null),
+        occasion: z
+          .string()
+          .nullish()
+          .transform((occasion) => occasion ?? null),
+        gif: z
+          .string()
+          .regex(/^https:\/\/\S+$/, "must be an https link")
+          .nullish()
+          .transform((gif) => gif ?? null),
+      })
+      // Rejects typos such as "dates", which would post the word on any day.
+      .strict(),
+  )
+  .min(1);
+
+const SELECT_UNSENT = `
+  SELECT def_id AS defId, word, date, occasion, gif, status FROM wotd_queue
+  WHERE def_id NOT IN (SELECT def_id FROM sent_defs)
+`;
+
+const select = (condition: string, ...params: (string | number)[]): QueuedWotd[] =>
+  getDatabase()
+    .db.prepare(`${SELECT_UNSENT} ${condition}`)
+    .all(...params) as unknown as QueuedWotd[];
+
+/** Approved words that can be posted on `date`: first its own, then the undated. */
+export function getCandidates(date: string): QueuedWotd[] {
+  return select(
+    "AND status = 'approved' AND (date IS NULL OR date = ?) ORDER BY date IS NULL, id",
+    date,
+  );
+}
+
+/** Unsent words in any status, dated ones first. Includes dates already passed. */
+export function listQueue(): QueuedWotd[] {
+  return select("ORDER BY date IS NULL, date, id");
+}
+
+/** Words to review, dated ones first. Without those whose date has passed. */
+export function listPending(): QueuedWotd[] {
+  const today = formatDate(new Date());
+  return listQueue().filter(
+    ({ status, date }) => status === "pending" && (date == null || date >= today),
+  );
+}
+
+/** A word of the queue that has not been posted. */
+export function getQueued(defId: number): QueuedWotd | undefined {
+  return select("AND def_id = ?", defId)[0];
+}
+
+/**
+ * Changes the status of a word, and of the other options for its date: they are
+ * skipped when it is approved, and offered again if the date is left without an
+ * approved word. False if nothing changed.
+ */
+export function setStatus(defId: number, status: Exclude<Status, "skipped">): boolean {
+  const entry = getQueued(defId);
+  if (entry === undefined || entry.status === status) return false;
+  const { db } = getDatabase();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare(
+      `UPDATE wotd_queue SET status = ?, reviewed_at = CASE WHEN ? = 'pending' THEN NULL
+         ELSE (SELECT COALESCE(MAX(reviewed_at), 0) + 1 FROM wotd_queue) END
+       WHERE def_id = ?`,
+    ).run(status, status, defId);
+    if (entry.date != null && status === "approved") {
+      db.prepare(
+        `UPDATE wotd_queue SET status = 'skipped'
+         WHERE date = ? AND def_id <> ? AND status IN ('pending', 'approved')`,
+      ).run(entry.date, defId);
+    } else if (entry.date != null) {
+      db.prepare(
+        `UPDATE wotd_queue SET status = 'pending' WHERE date = ? AND status = 'skipped'
+         AND NOT EXISTS (SELECT 1 FROM wotd_queue WHERE date = ? AND status = 'approved')`,
+      ).run(entry.date, entry.date);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return true;
+}
+
+/** Changes or removes the GIF of a word, which has to be approved again. */
+export function setGif(defId: number, gif: string | null): void {
+  getDatabase().db.prepare("UPDATE wotd_queue SET gif = ? WHERE def_id = ?").run(gif, defId);
+  setStatus(defId, "pending");
+}
+
+/** The last word approved or rejected, unless it has already been posted. */
+export function getLastReviewed(): QueuedWotd | undefined {
+  return select("AND reviewed_at IS NOT NULL ORDER BY reviewed_at DESC LIMIT 1")[0];
+}
+
+/** Records a message on screen. `defId` is null if it is not about a word. */
+export function saveReviewMessage(messageId: number, defId: number | null): void {
+  getDatabase()
+    .db.prepare("INSERT OR REPLACE INTO wotd_review_messages (message_id, def_id) VALUES (?, ?)")
+    .run(messageId, defId ?? 0);
+}
+
+export function getReviewMessages(): number[] {
+  return getDatabase()
+    .db.prepare("SELECT message_id AS id FROM wotd_review_messages ORDER BY message_id")
+    .all()
+    .map(({ id }) => id as number);
+}
+
+export function forgetReviewMessages(messageIds: number[]): void {
+  const forget = getDatabase().db.prepare("DELETE FROM wotd_review_messages WHERE message_id = ?");
+  for (const id of messageIds) forget.run(id);
+}
+
+/** The word on screen: the last one shown, if it is still pending. */
+export function getWordInReview(): QueuedWotd | undefined {
+  const row = getDatabase()
+    .db.prepare("SELECT def_id AS defId FROM wotd_review_messages ORDER BY message_id DESC LIMIT 1")
+    .get();
+  return row != null ? listPending().find(({ defId }) => defId === row.defId) : undefined;
+}
+
+/** False if it was not in the queue. */
+export function removeFromQueue(defId: number): boolean {
+  const { changes } = getDatabase().db.prepare("DELETE FROM wotd_queue WHERE def_id = ?").run(defId);
+  return Number(changes) > 0;
+}
+
+/**
+ * Adds a batch to be reviewed, after checking it against the database and Urban Dictionary.
+ * All or nothing: returns the problems found, and saves only if there are none.
+ */
+export async function addToQueue(input: unknown): Promise<string[]> {
+  const parsed = batchSchema.safeParse(input);
+  if (!parsed.success) {
+    return parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
+  }
+
+  const { db } = getDatabase();
+  const isSent = db.prepare("SELECT 1 FROM sent_defs WHERE def_id = ?");
+  const getStatus = db.prepare("SELECT status FROM wotd_queue WHERE def_id = ?");
+  const today = formatDate(new Date());
+  const ids = new Set<number>();
+  const taken = new Set(
+    listQueue()
+      .filter(({ status }) => status === "approved")
+      .map(({ date }) => date),
+  );
+  const problems: string[] = [];
+
+  for (const { defId, word, date } of parsed.data) {
+    const report = (problem: string): number => problems.push(`${word} (${defId}): ${problem}`);
+
+    if (ids.has(defId)) report("repeated in the batch");
+    ids.add(defId);
+    if (isSent.get(defId) !== undefined) report("already sent");
+    const queued = getStatus.get(defId);
+    if (queued !== undefined) report(`already in the queue, ${queued.status}`);
+    if (date != null) {
+      if (date < today) report(`${date} has already passed`);
+      if (taken.has(date)) report(`${date} already has an approved word`);
+    }
+
+    try {
+      const def = await UrbanApi.getById(defId);
+      if (def === undefined) report("not found on UD");
+      else if (def.word.toLowerCase() !== encode(word).toLowerCase()) {
+        report(`UD has a different word, '${def.word}'`);
+      }
+    } catch (error) {
+      report(`could not be checked on UD: ${describeError(error)}`);
+    }
+  }
+  if (problems.length > 0) return problems;
+
+  const insert = db.prepare(
+    "INSERT INTO wotd_queue (def_id, word, date, occasion, gif) VALUES (?, ?, ?, ?, ?)",
+  );
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const { defId, word, date, occasion, gif } of parsed.data) {
+      insert.run(defId, word, date, occasion, gif);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+  return [];
+}

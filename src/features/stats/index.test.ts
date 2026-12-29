@@ -10,8 +10,8 @@ describe("stats", () => {
       addStats(2, InteractionType.ButtonClick),
     ]);
     const report = getDayReport(new Date());
-    expect(report).toContain("👥 2 usuarios");
-    expect(report).toContain("💬 2 mensajes");
+    expect(report).toContain("👥 2 users");
+    expect(report).toContain("💬 2 messages");
     expect(report).toContain("🔘 1 clic");
   });
 

@@ -1,16 +1,20 @@
 import { getWotds } from "../definitions/scraper";
 import { isUdOutage } from "../definitions/http";
-import { getFirstUnsentDef, saveSentChannelDef } from "./store";
+import UrbanApi from "../definitions/api";
+import { UdDefinition } from "../definitions/definition";
+import { getShortestUnsentDef, saveSentChannelDef } from "./store";
+import { getCandidates, removeFromQueue } from "./queue";
 import templates from "../definitions/templates";
 import logger from "../../logger";
 import { logChatId } from "../../config";
 import { describeError, withRetry } from "../../shared/retry";
 import { notifyLogChat } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
+import type { Message } from "../../shared/telegram/types";
 
 /**
- * Sends the first unsent WOTD to `chatId`. Rejects if the message could not be
- * sent, so callers must handle the error.
+ * Sends the WOTD for `date` (YYYY-MM-DD) to `chatId`. Rejects if the message
+ * could not be sent, so callers must handle the error.
  *
  * Retrying may occasionally post a duplicate: a connection can drop after
  * Telegram has processed the message. Accepted in exchange for not losing posts.
@@ -19,11 +23,11 @@ export async function sendWord(
   client: TelegramClient,
   chatId: string,
   saveWotd: boolean,
+  date: string,
 ): Promise<void> {
-  logger.info("Retrieving current WOTD...");
+  logger.info(`Retrieving WOTD for ${date}...`);
 
-  const scrapedDefinitions = await withRetry("WOTD scrape", getWotds, { shouldRetry: isUdOutage });
-  const defToSend = await getFirstUnsentDef(scrapedDefinitions);
+  const defToSend = (await getQueuedDef(client, date)) ?? (await getScrapedDef());
 
   if (defToSend === undefined) {
     logger.info("No unsent WOTD found");
@@ -34,11 +38,8 @@ export async function sendWord(
     return;
   }
 
-  const text = templates.definition(defToSend) + "\n\n#WordOfTheDay";
-  const msgOpts = { parse_mode: "HTML" as const, disable_web_page_preview: true };
-
   logger.info(`sending wotd '${defToSend.word}' to ${chatId}`);
-  await withRetry("WOTD message", () => client.sendMessage(chatId, text, msgOpts));
+  await withRetry("WOTD message", () => sendWordText(client, chatId, defToSend));
 
   // Only mark the word as sent once Telegram has confirmed the message.
   if (saveWotd) {
@@ -58,4 +59,48 @@ export async function sendWord(
       );
     }
   }
+}
+
+/** Sends the text of a word, as it looks in the channel. */
+export function sendWordText(
+  client: TelegramClient,
+  chatId: number | string,
+  def: UdDefinition,
+): Promise<Message> {
+  const text = templates.definition(def) + "\n\n#WordOfTheDay";
+  return client.sendMessage(chatId, text, { parse_mode: "HTML", disable_web_page_preview: true });
+}
+
+async function getScrapedDef(): Promise<UdDefinition | undefined> {
+  const defs = await withRetry("WOTD scrape", getWotds, { shouldRetry: isUdOutage });
+  return getShortestUnsentDef(defs);
+}
+
+/** The next queued definition, or undefined if there is none or the API is down. */
+async function getQueuedDef(
+  client: TelegramClient,
+  date: string,
+): Promise<UdDefinition | undefined> {
+  for (const { defId, word, gif } of getCandidates(date)) {
+    let def: UdDefinition | undefined;
+    try {
+      def = await withRetry("Queued WOTD", () => UrbanApi.getById(defId), {
+        shouldRetry: isUdOutage,
+      });
+    } catch (error) {
+      logger.error("Queued WOTD failed:", error);
+      await notifyLogChat(
+        client,
+        `Could not get queued WOTD '${word}', using the website instead: ${describeError(error)}`,
+      );
+      return undefined;
+    }
+    if (def !== undefined) {
+      def.gif = gif ?? undefined;
+      return def;
+    }
+    removeFromQueue(defId);
+    await notifyLogChat(client, `Queued WOTD '${word}' (${defId}) was deleted from UD, skipping it`);
+  }
+  return undefined;
 }

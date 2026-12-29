@@ -5,9 +5,9 @@ import type { Period } from "./report";
 /** Never found in definition buttons, whose data is base64. */
 const PREFIX = "stats:";
 const TODAY = "today";
-const PERIOD_LABELS: Record<Period, string> = { week: "7 días", month: "30 días", year: "365 días" };
+const PERIOD_LABELS: Record<Period, string> = { week: "7 days", month: "30 days", year: "365 days" };
 
-const month = new Intl.DateTimeFormat("es-ES", { month: "short" });
+const month = new Intl.DateTimeFormat("en-GB", { month: "short" });
 const button = (text: string, view: string): InlineKeyboardButton => ({
   text,
   callback_data: PREFIX + view,
@@ -34,7 +34,7 @@ export function statsKeyboard(current: Date | Period, now = new Date()): InlineK
     inline_keyboard: [
       days,
       [
-        button(mark("Hoy", isDay && isSameDay(current, now)), TODAY),
+        button(mark("Today", isDay && isSameDay(current, now)), TODAY),
         ...Object.entries(PERIOD_LABELS).map(([period, label]) =>
           button(mark(label, current === period), period),
         ),

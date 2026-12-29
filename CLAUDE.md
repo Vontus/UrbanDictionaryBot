@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Before committing
 
-Always run these before creating a commit. CI (`.github/workflows/ci.yml`) repeats them on every pull request. `main` is protected: changes need a pull request with the `check` job passing, and are deployed as soon as they are merged:
+Always run these before creating a commit. CI (`.github/workflows/ci.yml`) repeats them on every pull request. `main` is protected: changes need a pull request with the `check` job passing, so treat every merge as a production release:
 
 ```bash
 npm run lint
@@ -52,7 +52,7 @@ Single long-running Node.js process. `src/index.ts` creates a `TelegramClient`, 
 src/
 ├── features/
 │   ├── definitions/   # UD API, scraper, html (small helpers over parse5), http (fetch with retry and logging), cache, formatter, keyboards, templates
-│   ├── channel/       # WOTD scheduling (croner), sender, history of sent definitions
+│   ├── channel/       # WOTD scheduling (croner), sender, queue and history of sent definitions
 │   └── stats/         # SQLite store, text reports, date helpers
 ├── shared/
 │   ├── log-context.ts # Tags log lines with the update being handled
@@ -63,6 +63,7 @@ src/
 ├── database.ts        # Opens bot.db, runs its upgrade steps, imports the legacy JSON files
 ├── config.ts          # zod schema — validates all env vars at startup
 ├── index.ts           # Entry point
+├── wotd-queue.ts      # Command line script to manage the WOTD queue
 ├── logger.ts          # debug-based logger
 ├── strings.ts         # User-facing text
 └── util.ts            # isArabic
@@ -78,11 +79,22 @@ src/
 
 **Inline keyboard navigation:** Callback data is `{term}_{position}` compressed with `lz-string` → base64. `parseButtonClick` in `features/definitions/keyboards.ts` splits on the last `_` to get term and position, then re-fetches (hits cache). Navigation wraps cyclically.
 
-**WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` skips every definition already in the `sent_defs` table, so none is ever repeated. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the definition is saved only after Telegram confirms the message.
+**WOTD channel feature:** `features/channel/` — posts the approved word dated that day, else the oldest approved undated one, else (empty queue or UD API down) the shortest one on the UD homepage, scraped by `getWotds()`. Definitions already in the `sent_defs` table are skipped, so none is ever repeated. Previews show the word for the next post's date, and the scheduled one warns from a week before the approved words or the special days run out, and when that date has words to review. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the definition is saved only after Telegram confirms the message.
 
-**Persistent storage:** `bot.db` in `DATA_PATH`, using the built-in `node:sqlite` (Node 22.13+; still experimental in Node 22). `daily` has one row per date, user and interaction type; `sent_defs` has every definition posted to the channel. To change the schema, add a step at the end of `steps` in `src/database.ts`; never edit one already released. The first steps import the legacy `stats/YYYY-MM-DD.json` and `channel.json`, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `bot.db-wal` too.
+**WOTD queue:** the `wotd_queue` table holds the UD definition number, word, status and optional date, occasion and GIF; the text is fetched from UD when posting. New words are `pending` and are never posted until the admin approves them with `/review`. A date can have several options: approving one marks the others as `skipped`. A GIF is a link or a Telegram file id, which only works for the bot that received it, so the real review must be done with the production bot. Manage it with the compiled script, which can run while the bot does. It needs `DATA_PATH` and any `BOT_TOKEN`:
 
-**Admin commands** (sent in `LOG_CHAT_ID` by `ADMIN_ID`):
+```bash
+export DATA_PATH=... BOT_TOKEN=unused
+node dist/wotd-queue.js add < batch.json   # all or nothing
+node dist/wotd-queue.js list
+node dist/wotd-queue.js remove <defId>...
+```
+
+A batch is a JSON list of `{ "defId": 1, "word": "…", "date": "YYYY-MM-DD", "occasion": "…", "gif": "https://…" }`. Never commit batches, credentials or details of any specific deployment.
+
+**Persistent storage:** `bot.db` in `DATA_PATH`, using the built-in `node:sqlite` (Node 22.13+; still experimental in Node 22). `daily` has one row per date, user and interaction type; `sent_defs` has every definition posted to the channel; `wotd_queue` has the words waiting to be posted. To change the schema, add a step at the end of `steps` in `src/database.ts`; never edit one already released. The first steps import the legacy `stats/YYYY-MM-DD.json` and `channel.json`, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `bot.db-wal` too.
+
+**Admin commands** (sent by `ADMIN_ID` in `LOG_CHAT_ID` or in a private chat). Every bot in the log chat gets them, so use the private chat to test another bot:
 
 | Command | Behavior |
 |---|---|
@@ -91,6 +103,8 @@ src/
 | `/wotd` | Sends WOTD preview to the log chat without saving |
 | `/wotd ch` / `/wotd channel` | Posts to the configured channel and records the def ID |
 | `/wotd <chatId>` | Posts WOTD to an arbitrary chat ID |
+| `/review` | Private chat only. Shows each pending word as in the channel, with buttons to approve or reject it. Sending a GIF, or a link to one, puts it on that word. Each word replaces the messages of the previous one, and a button goes back to it |
+| `/queue` | Lists the words of the coming days, until when there are words and special days, and the special days without a word |
 
 ## Production dependencies
 

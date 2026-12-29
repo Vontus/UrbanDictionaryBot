@@ -1,9 +1,21 @@
 import { Cron } from "croner";
 import { sendWord } from "./sender";
+import { listPending } from "./queue";
+import { supplyWarning } from "./queue-report";
+import { formatDate } from "../stats/date";
 import logger from "../../logger";
 import { channelId, channelPostTime, logChatId, wotdAnnouncementTime } from "../../config";
-import { runSafely } from "../../shared/telegram/safe";
+import { notifyLogChat, runSafely } from "../../shared/telegram/safe";
 import type { TelegramClient } from "../../shared/telegram/client";
+
+/** The day of the next channel post, which is the one a preview must show. */
+export function nextPostDate(): string {
+  const next =
+    channelPostTime != null && channelPostTime !== "ONSTART"
+      ? new Cron(channelPostTime).nextRun()
+      : null;
+  return formatDate(next ?? new Date());
+}
 
 export async function init(client: TelegramClient): Promise<void> {
   if (channelId == null) {
@@ -20,13 +32,19 @@ export async function init(client: TelegramClient): Promise<void> {
   const previewChatId = logChatId;
 
   if (wotdAnnouncementTime != null && previewChatId != null) {
-    await schedule(client, "WOTD announcement", wotdAnnouncementTime, () =>
-      sendWord(client, previewChatId, false),
-    );
+    await schedule(client, "WOTD announcement", wotdAnnouncementTime, async () => {
+      const date = nextPostDate();
+      await sendWord(client, previewChatId, false, date);
+      if (listPending().some((entry) => entry.date === date)) {
+        await notifyLogChat(client, `There are words for ${date} waiting for your /review`);
+      }
+      const warning = supplyWarning(date);
+      if (warning != null) await notifyLogChat(client, warning);
+    });
   }
 
   await schedule(client, "WOTD channel post", channelPostTime, () =>
-    sendWord(client, postChatId, true),
+    sendWord(client, postChatId, true, formatDate(new Date())),
   );
 }
 

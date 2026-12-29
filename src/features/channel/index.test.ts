@@ -9,15 +9,26 @@ const mocks = vi.hoisted(() => ({
     wotdAnnouncementTime: "preview-time",
   },
   getWotds: vi.fn(),
-  getFirstUnsentDef: vi.fn(),
+  getShortestUnsentDef: vi.fn(),
   saveSentChannelDef: vi.fn(),
+  getById: vi.fn(),
+  getCandidates: vi.fn(),
+  removeFromQueue: vi.fn(),
+  supplyWarning: vi.fn(),
+  listPending: vi.fn(),
 }));
 
 vi.mock("croner", () => ({
   Cron: class {
-    constructor(time: string, job: () => Promise<void>) {
+    constructor(
+      private time: string,
+      job?: () => Promise<void>,
+    ) {
       if (time === "invalid") throw new TypeError("CronPattern: invalid");
-      mocks.jobs.set(time, job);
+      if (job != null) mocks.jobs.set(time, job);
+    }
+    nextRun(): Date | null {
+      return this.time === "post-time" ? new Date(2026, 11, 31, 20) : null;
     }
   },
 }));
@@ -40,12 +51,19 @@ vi.mock("../../config", async () => {
   };
 });
 vi.mock("../definitions/scraper", () => ({ getWotds: mocks.getWotds }));
+vi.mock("../definitions/api", () => ({ default: { getById: mocks.getById } }));
+vi.mock("./queue", () => ({
+  getCandidates: mocks.getCandidates,
+  removeFromQueue: mocks.removeFromQueue,
+  listPending: mocks.listPending,
+}));
+vi.mock("./queue-report", () => ({ supplyWarning: mocks.supplyWarning }));
 vi.mock("./store", () => ({
-  getFirstUnsentDef: mocks.getFirstUnsentDef,
+  getShortestUnsentDef: mocks.getShortestUnsentDef,
   saveSentChannelDef: mocks.saveSentChannelDef,
 }));
 vi.mock("../definitions/templates", () => ({
-  default: { definition: () => "definition" },
+  default: { definition: ({ word }: { word: string }) => `definition of ${word}` },
 }));
 
 import { init } from ".";
@@ -80,8 +98,11 @@ beforeEach(async () => {
   mocks.config.channelPostTime = "post-time";
   mocks.config.wotdAnnouncementTime = "preview-time";
   mocks.getWotds.mockResolvedValue([]);
-  mocks.getFirstUnsentDef.mockResolvedValue({ defId: 7, word: "yeet" });
+  mocks.getShortestUnsentDef.mockResolvedValue({ defId: 7, word: "yeet" });
   mocks.saveSentChannelDef.mockResolvedValue(undefined);
+  mocks.getCandidates.mockReturnValue([]);
+  mocks.supplyWarning.mockReturnValue(null);
+  mocks.listPending.mockReturnValue([]);
   sendMessage.mockResolvedValue({});
   sendDocument.mockResolvedValue({});
 });
@@ -138,7 +159,7 @@ describe("scheduled WOTD", () => {
 
   it("keeps the word saved and does not resend it when the GIF fails", async () => {
     await init(client);
-    mocks.getFirstUnsentDef.mockResolvedValue({ defId: 7, word: "yeet", gif: "http://gif" });
+    mocks.getShortestUnsentDef.mockResolvedValue({ defId: 7, word: "yeet", gif: "http://gif" });
     sendDocument.mockRejectedValue(fetchFailed());
 
     await runJob("post-time");
@@ -153,7 +174,7 @@ describe("scheduled WOTD", () => {
 
   it("survives an outage in the 'No unsent WOTD found' branch of the preview", async () => {
     await init(client);
-    mocks.getFirstUnsentDef.mockResolvedValue(undefined);
+    mocks.getShortestUnsentDef.mockResolvedValue(undefined);
     sendMessage.mockRejectedValue(fetchFailed("ETIMEDOUT"));
 
     await expect(runJob("preview-time")).resolves.toBeUndefined();
@@ -179,6 +200,81 @@ describe("scheduled WOTD", () => {
 
     expect(messagesTo("log")).toHaveLength(1);
     expect(mocks.saveSentChannelDef).not.toHaveBeenCalled();
+  });
+});
+
+describe("queued WOTD", () => {
+  const queued = (defId: number, gif: string | null = null): unknown => ({
+    defId,
+    word: `word${defId}`,
+    date: null,
+    gif,
+  });
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date(2026, 11, 30, 21));
+    mocks.getCandidates.mockReturnValue([queued(1, "https://gif"), queued(2)]);
+    mocks.getById.mockImplementation(async (defId: number) => ({ defId, word: `word${defId}` }));
+  });
+
+  it("posts the first one for today, then its GIF, without scraping", async () => {
+    await init(client);
+    await runJob("post-time");
+
+    expect(mocks.getCandidates).toHaveBeenCalledWith("2026-12-30");
+    expect(messagesTo("channel")).toEqual(["definition of word1\n\n#WordOfTheDay"]);
+    expect(sendDocument).toHaveBeenCalledExactlyOnceWith("channel", "https://gif");
+    expect(sendMessage.mock.invocationCallOrder[0]).toBeLessThan(
+      sendDocument.mock.invocationCallOrder[0],
+    );
+    expect(mocks.saveSentChannelDef).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ defId: 1 }),
+    );
+    expect(mocks.getWotds).not.toHaveBeenCalled();
+  });
+
+  it("previews the word of the next post, not today's", async () => {
+    await init(client);
+    await runJob("preview-time");
+    expect(mocks.getCandidates).toHaveBeenCalledWith("2026-12-31");
+  });
+
+  it("drops a definition deleted from UD and posts the next one", async () => {
+    await init(client);
+    mocks.getById.mockResolvedValueOnce(undefined);
+    await runJob("post-time");
+
+    expect(mocks.removeFromQueue).toHaveBeenCalledExactlyOnceWith(1);
+    expect(messagesTo("log")[0]).toContain("'word1' (1) was deleted");
+    expect(messagesTo("channel")[0]).toContain("word2");
+  });
+
+  it("falls back to the website during an API outage, keeping the queue", async () => {
+    await init(client);
+    mocks.getById.mockRejectedValue(fetchFailed());
+    await runJob("post-time");
+
+    expect(mocks.getById).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+    expect(mocks.removeFromQueue).not.toHaveBeenCalled();
+    expect(messagesTo("channel")[0]).toContain("yeet");
+  });
+
+  it("reminds of words waiting for review, only for the next post", async () => {
+    await init(client);
+    mocks.listPending.mockReturnValue([{ date: "2027-01-01" }, { date: null }]);
+    await runJob("preview-time");
+    expect(messagesTo("log")).toHaveLength(1);
+    mocks.listPending.mockReturnValue([{ date: "2026-12-31" }]);
+    await runJob("preview-time");
+    expect(messagesTo("log")[2]).toContain("words for 2026-12-31 waiting");
+  });
+
+  it("warns after the preview when words are running out", async () => {
+    await init(client);
+    mocks.supplyWarning.mockReturnValue("running out");
+    await runJob("preview-time");
+    expect(mocks.supplyWarning).toHaveBeenCalledWith("2026-12-31");
+    expect(messagesTo("log")[1]).toBe("running out");
   });
 });
 

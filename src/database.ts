@@ -30,24 +30,29 @@ export function openDatabase(folder: string): OpenedDatabase {
 
   const db = new DatabaseSync(file);
   try {
-    db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
+    // The bot and the queue script may write at the same time: wait, don't fail.
+    db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
     const skippedFiles: string[] = [];
     // Each step runs once. Add new ones at the end and never reorder them.
-    const steps = [createStats, createSentDefs];
-    const { user_version: version } = db.prepare("PRAGMA user_version").get() as {
-      user_version: number;
-    };
-    steps.slice(version).forEach((step, i) => {
-      // All or nothing, so an interrupted step starts again from scratch.
-      db.exec("BEGIN");
+    const steps = [createStats, createSentDefs, createWotdQueue];
+    const getVersion = db.prepare("PRAGMA user_version");
+    for (let done = false; !done; ) {
+      // All or nothing, so an interrupted step starts again from scratch. Takes
+      // the lock before reading the version, as another process may be upgrading.
+      db.exec("BEGIN IMMEDIATE");
       try {
-        step(db, folder, skippedFiles);
-        db.exec(`PRAGMA user_version = ${version + i + 1}; COMMIT`);
+        const { user_version: version } = getVersion.get() as { user_version: number };
+        done = version >= steps.length;
+        if (!done) {
+          steps[version](db, folder, skippedFiles);
+          db.exec(`PRAGMA user_version = ${version + 1}`);
+        }
+        db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
       }
-    });
+    }
     return { db, skippedFiles };
   } catch (error) {
     db.close();
@@ -138,4 +143,28 @@ function createSentDefs(db: DatabaseSync, folder: string, skippedFiles: string[]
   }
   const insert = db.prepare("INSERT OR IGNORE INTO sent_defs (def_id) VALUES (?)");
   for (const id of ids as number[]) insert.run(id);
+}
+
+function createWotdQueue(db: DatabaseSync): void {
+  // `id` keeps the order in which words were added. `word` is plain text. A word
+  // is skipped when another one is approved for its date. `reviewed_at`
+  // only gives the order of the decisions. The second table has the messages of
+  // the word on screen in a review.
+  db.exec(`
+    CREATE TABLE wotd_queue (
+      id INTEGER PRIMARY KEY,
+      def_id INTEGER NOT NULL UNIQUE,
+      word TEXT NOT NULL,
+      date TEXT,
+      occasion TEXT,
+      gif TEXT,
+      status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending', 'approved', 'rejected', 'skipped')),
+      reviewed_at INTEGER
+    );
+    CREATE TABLE wotd_review_messages (
+      message_id INTEGER PRIMARY KEY,
+      def_id INTEGER NOT NULL
+    );
+  `);
 }

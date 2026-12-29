@@ -85,15 +85,15 @@ describe("UdBot error logging resilience", () => {
       for (const [, , options] of sendMessage.mock.calls) {
         expect(options).not.toHaveProperty("reply_markup");
       }
-      if (messages === 2) expect(sendMessage.mock.calls[1][1]).toContain("Últimos 7 días");
+      if (messages === 2) expect(sendMessage.mock.calls[1][1]).toContain("Last 7 days");
     } finally {
       vi.useRealTimers();
     }
   });
 
   it.each([
-    ["/stats month", "Últimos 30 días"],
-    ["/stats 2026-06-15", "Lunes 15 jun 2026"],
+    ["/stats month", "Last 30 days"],
+    ["/stats 2026-06-15", "Monday 15 Jun 2026"],
     ["/stats nope", "doesn’t fit the format"],
   ])("answers %s", async (text, expected) => {
     const sendMessage = vi.fn().mockResolvedValue({});
@@ -119,7 +119,7 @@ describe("UdBot error logging resilience", () => {
   it("a stats button edits the message for the admin", async () => {
     const { editMessageText, answerCallbackQuery } = await press(99);
     expect(editMessageText).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining("Últimos 7 días"),
+      expect.stringContaining("Last 7 days"),
       expect.objectContaining({ chat_id: 1, message_id: 5, parse_mode: "HTML" }),
     );
     expect(answerCallbackQuery).toHaveBeenCalledExactlyOnceWith("q", { text: undefined });
@@ -145,5 +145,32 @@ describe("UdBot error logging resilience", () => {
     await expect(bot.logToTelegram("hello", cyclic)).resolves.toBeUndefined();
     await expect(bot.handleError(undefined as unknown as Error)).resolves.toBeUndefined();
     expect(sendMessage).toHaveBeenNthCalledWith(1, "12345", "hello");
+  });
+});
+
+describe("WOTD review access", () => {
+  const sendMessage = vi.fn().mockResolvedValue({ message_id: 1 });
+  const answerCallbackQuery = vi.fn();
+  const client = { sendMessage, answerCallbackQuery } as unknown as TelegramClient;
+
+  it("only lets the admin use the buttons", async () => {
+    await new UdBot(client).handleCallbackQuery({
+      id: "q",
+      data: "wotd:approve:1",
+      from: { id: 5 },
+      message: { message_id: 1, chat: { id: 5 } },
+    } as unknown as CallbackQuery);
+    expect(answerCallbackQuery).toHaveBeenCalledExactlyOnceWith("q", {
+      text: "Only the bot admin can use these buttons.",
+    });
+  });
+
+  it("only takes GIFs from the admin", async () => {
+    const gifFrom = (id: number): Message =>
+      ({ chat: { id, type: "private" }, from: { id }, animation: { file_id: "f" } }) as unknown as Message;
+    await new UdBot(client).routeMessage(gifFrom(5));
+    expect(sendMessage.mock.lastCall?.[1]).toContain("go-to for English slang");
+    await new UdBot(client).routeMessage(gifFrom(99));
+    expect(sendMessage.mock.lastCall?.[1]).toContain("no word under review");
   });
 });

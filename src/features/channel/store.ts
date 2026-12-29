@@ -7,7 +7,13 @@ export async function saveSentChannelDef({ defId, word }: UdDefinition): Promise
     .run(defId, word, new Date().toISOString());
 }
 
-export async function getFirstUnsentDef(defs: UdDefinition[]): Promise<UdDefinition | undefined> {
+/** The definition with the shortest text among those never posted. */
+export async function getShortestUnsentDef(
+  defs: UdDefinition[],
+): Promise<UdDefinition | undefined> {
   const find = getDatabase().db.prepare("SELECT 1 FROM sent_defs WHERE def_id = ?");
-  return defs.find((def) => find.get(def.defId) === undefined);
+  const length = (def: UdDefinition): number => def.definition.length + def.example.length;
+  return defs
+    .filter((def) => find.get(def.defId) === undefined)
+    .sort((a, b) => length(a) - length(b))[0];
 }

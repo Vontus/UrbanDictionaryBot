@@ -13,6 +13,7 @@ const REPEATABLE_METHODS = new Set([
   "editMessageText",
   "answerInlineQuery",
   "answerCallbackQuery",
+  "deleteMessages",
 ]);
 
 // Our own timeout is not retried: the user has already waited long enough.
@@ -89,6 +90,11 @@ export class TelegramClient {
 
   sendDocument(chatId: number | string, document: string): Promise<Message> {
     return this.call("sendDocument", { chat_id: chatId, document });
+  }
+
+  /** Skips the messages that no longer exist. */
+  deleteMessages(chatId: number | string, messageIds: number[]): Promise<boolean> {
+    return this.call("deleteMessages", { chat_id: chatId, message_ids: messageIds });
   }
 
   leaveChat(chatId: number | string): Promise<boolean> {

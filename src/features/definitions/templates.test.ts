@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildDefinitionText } from "./templates";
+import templates, { buildDefinitionText } from "./templates";
 import type { UdDefinition } from "./definition";
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -105,5 +105,15 @@ describe("buildMessageText", () => {
     const result = buildDefinitionText(makeDefinition({ formattedDefinition: longDefinition }), 1200);
     expect(result.length).toBeLessThanOrEqual(1200);
     expect(result).toContain("Read more");
+  });
+});
+
+describe("without an example", () => {
+  it.each(["", "<i></i>", "<i> \n</i>"])("leaves out its section (%j)", (formattedExample) => {
+    const definition = makeDefinition({ formattedExample });
+    for (const text of [templates.definition(definition), buildDefinitionText(definition)]) {
+      expect(text).toMatch(/a short definition$/);
+    }
+    expect(buildDefinitionText(makeDefinition())).toContain("📌");
   });
 });

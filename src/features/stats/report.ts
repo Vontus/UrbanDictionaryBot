@@ -9,9 +9,9 @@ const YEAR_BARS = 12;
 // Without ▄ and █: many devices draw them with another font, at another height.
 const BARS = "▁▂▃▅▆▇";
 
-const number = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 0, useGrouping: true });
-const weekday = new Intl.DateTimeFormat("es-ES", { weekday: "long" });
-const month = new Intl.DateTimeFormat("es-ES", { month: "short" });
+const number = new Intl.NumberFormat("en-GB", { maximumFractionDigits: 0, useGrouping: true });
+const weekday = new Intl.DateTimeFormat("en-GB", { weekday: "long" });
+const month = new Intl.DateTimeFormat("en-GB", { month: "short" });
 const shortDay = (date: Date): string => `${date.getDate()} ${month.format(date)} ${date.getFullYear()}`;
 
 /** One day, compared with the daily average of the 7 days before it. */
@@ -29,16 +29,16 @@ export function dayReport(store: StatsStore, date: Date, now = new Date()): stri
   const inProgress = isSameDay(date, now);
   // A day in progress would always look like a drop.
   const trendEnd = inProgress ? to : date;
-  const lines = [`📊 <b>${title[0].toUpperCase()}${title.slice(1)}</b>`, ""];
+  const lines = [`📊 <b>${title}</b>`, ""];
   if (inProgress) {
-    lines[0] += " (hasta ahora)";
+    lines[0] += " (so far)";
     lines.push(...totalLines(totals, null));
   } else {
-    lines.push(...totalLines(totals, average, "media"));
+    lines.push(...totalLines(totals, average, "average"));
   }
-  lines.push("", `Usuarios, 7 días${inProgress ? " anteriores" : ""}: ${sparkline(dailyUsers(store, addDays(trendEnd, 1 - TREND_DAYS), trendEnd))}`);
+  lines.push("", `Users, ${inProgress ? "previous" : "last"} 7 days: ${sparkline(dailyUsers(store, addDays(trendEnd, 1 - TREND_DAYS), trendEnd))}`);
   if (average && !inProgress) {
-    lines.push("<i>Comparado con la media de los 7 días anteriores</i>");
+    lines.push("<i>Compared with the average of the 7 days before</i>");
   }
   return lines.join("\n");
 }
@@ -56,14 +56,14 @@ export function periodReport(store: StatsStore, period: Period, now = new Date()
   const trend = period === "year" ? averages(users, YEAR_BARS) : users;
 
   return [
-    `📊 <b>Últimos ${days} días</b>`,
+    `📊 <b>Last ${days} days</b>`,
     `${shortDay(from)} – ${shortDay(to)}`,
     "",
-    ...totalLines(store.totals(formatDate(from), formatDate(to)), previous, "antes"),
+    ...totalLines(store.totals(formatDate(from), formatDate(to)), previous, "before"),
     "",
-    `Media: ${number.format(sum(users) / days)} usuarios al día`,
-    `Tendencia: ${sparkline(trend)}`,
-    `<i>${previous ? `Comparado con los ${days} días anteriores` : "Sin datos suficientes para comparar"}</i>`,
+    `Average: ${number.format(sum(users) / days)} users a day`,
+    `Trend: ${sparkline(trend)}`,
+    `<i>${previous ? `Compared with the ${days} days before` : "Not enough data to compare"}</i>`,
   ].join("\n");
 }
 
@@ -72,12 +72,12 @@ function totalLines(totals: Totals, before: Totals | null, newUsersLabel = ""): 
     `${icon} ${number.format(totals[key])} ${totals[key] === 1 ? one : many}`;
   const change = (key: keyof Totals): string => (before ? formatChange(totals[key], before[key]) : "");
   return [
-    line("👥", "users", "usuario", "usuarios") + change("users"),
-    line("✨", "newUsers", "nuevo", "nuevos") +
+    line("👥", "users", "user", "users") + change("users"),
+    line("✨", "newUsers", "new", "new") +
       (before ? ` (${newUsersLabel}: ${number.format(before.newUsers)})` : ""),
     "",
-    line("💬", "messages", "mensaje", "mensajes") + change("messages"),
-    line("🔘", "buttonClicks", "clic", "clics") + change("buttonClicks"),
+    line("💬", "messages", "message", "messages") + change("messages"),
+    line("🔘", "buttonClicks", "click", "clicks") + change("buttonClicks"),
     line("🔎", "inlineQueries", "inline", "inline") + change("inlineQueries"),
   ];
 }
@@ -85,8 +85,8 @@ function totalLines(totals: Totals, before: Totals | null, newUsersLabel = ""): 
 export function formatChange(current: number, before: number): string {
   if (before === 0) return "";
   const percent = Math.round((current / before - 1) * 100);
-  if (percent === 0) return "  = 0 %";
-  return `  ${percent > 0 ? "▲" : "▼"} ${number.format(Math.abs(percent))} %`;
+  if (percent === 0) return "  = 0%";
+  return `  ${percent > 0 ? "▲" : "▼"} ${number.format(Math.abs(percent))}%`;
 }
 
 export function sparkline(values: number[]): string {
