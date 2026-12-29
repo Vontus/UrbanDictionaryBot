@@ -2,6 +2,8 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase } from "../../database";
 import { StatsStore } from "./store";
 import { averages, dayReport, formatChange, periodReport, sparkline } from "./report";
 import { addDays, formatDate } from "./date";
@@ -9,6 +11,7 @@ import { InteractionType } from "./types";
 
 const now = new Date(2026, 5, 16, 12);
 let dir: string;
+let db: DatabaseSync;
 let store: StatsStore;
 
 /** `users` people send one message each, `daysAgo` days before `now`. */
@@ -20,11 +23,12 @@ const activity = (daysAgo: number, users: number): void => {
 
 beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "udbot-report-"));
-  store = new StatsStore(dir);
+  db = openDatabase(dir).db;
+  store = new StatsStore(db);
 });
 
 afterEach(() => {
-  store.close();
+  db.close();
   fs.rmSync(dir, { recursive: true });
 });
 

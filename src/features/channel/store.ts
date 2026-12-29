@@ -1,35 +1,13 @@
-import * as fs from "fs/promises";
-import * as path from "path";
 import { UdDefinition } from "../definitions/definition";
-import { dataPath, maxChannelDefs } from "../../config";
+import { getDatabase } from "../../database";
 
-interface ChannelData {
-  sentDefIds: number[];
-}
-
-const channelFile = path.join(dataPath, "channel.json");
-
-async function read(): Promise<ChannelData> {
-  try {
-    return JSON.parse(await fs.readFile(channelFile, "utf8")) as ChannelData;
-  } catch {
-    return { sentDefIds: [] };
-  }
-}
-
-async function write(data: ChannelData): Promise<void> {
-  await fs.mkdir(path.dirname(channelFile), { recursive: true });
-  await fs.writeFile(channelFile, JSON.stringify(data, null, 2), "utf8");
-}
-
-export async function saveSentChannelDefId(defId: number): Promise<void> {
-  const data = await read();
-  const ids = data.sentDefIds.slice(0, maxChannelDefs - 1);
-  ids.unshift(defId);
-  await write({ sentDefIds: ids });
+export async function saveSentChannelDef({ defId, word }: UdDefinition): Promise<void> {
+  getDatabase()
+    .db.prepare("INSERT OR IGNORE INTO sent_defs (def_id, word, sent_at) VALUES (?, ?, ?)")
+    .run(defId, word, new Date().toISOString());
 }
 
 export async function getFirstUnsentDef(defs: UdDefinition[]): Promise<UdDefinition | undefined> {
-  const { sentDefIds } = await read();
-  return defs.find((def) => !sentDefIds.includes(def.defId));
+  const find = getDatabase().db.prepare("SELECT 1 FROM sent_defs WHERE def_id = ?");
+  return defs.find((def) => find.get(def.defId) === undefined);
 }

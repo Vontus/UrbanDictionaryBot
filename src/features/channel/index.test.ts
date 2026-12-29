@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   },
   getWotds: vi.fn(),
   getFirstUnsentDef: vi.fn(),
-  saveSentChannelDefId: vi.fn(),
+  saveSentChannelDef: vi.fn(),
 }));
 
 vi.mock("croner", () => ({
@@ -42,7 +42,7 @@ vi.mock("../../config", async () => {
 vi.mock("../definitions/scraper", () => ({ getWotds: mocks.getWotds }));
 vi.mock("./store", () => ({
   getFirstUnsentDef: mocks.getFirstUnsentDef,
-  saveSentChannelDefId: mocks.saveSentChannelDefId,
+  saveSentChannelDef: mocks.saveSentChannelDef,
 }));
 vi.mock("../definitions/templates", () => ({
   default: { definition: () => "definition" },
@@ -81,7 +81,7 @@ beforeEach(async () => {
   mocks.config.wotdAnnouncementTime = "preview-time";
   mocks.getWotds.mockResolvedValue([]);
   mocks.getFirstUnsentDef.mockResolvedValue({ defId: 7, word: "yeet" });
-  mocks.saveSentChannelDefId.mockResolvedValue(undefined);
+  mocks.saveSentChannelDef.mockResolvedValue(undefined);
   sendMessage.mockResolvedValue({});
   sendDocument.mockResolvedValue({});
 });
@@ -96,7 +96,7 @@ describe("scheduled WOTD", () => {
     const times: number[] = [];
     sendMessage.mockImplementation(() => {
       times.push(Date.now());
-      expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+      expect(mocks.saveSentChannelDef).not.toHaveBeenCalled();
       return times.length < 3 ? Promise.reject(fetchFailed()) : Promise.resolve({});
     });
 
@@ -106,7 +106,9 @@ describe("scheduled WOTD", () => {
     expect(messagesTo("log")).toHaveLength(0);
     expect(times[1] - times[0]).toBeGreaterThanOrEqual(5000);
     expect(times[2] - times[1]).toBeGreaterThanOrEqual(10000);
-    expect(mocks.saveSentChannelDefId).toHaveBeenCalledExactlyOnceWith(7);
+    expect(mocks.saveSentChannelDef).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ defId: 7, word: "yeet" }),
+    );
   });
 
   it("gives up without saving or rejecting, even if the notice fails too", async () => {
@@ -117,7 +119,7 @@ describe("scheduled WOTD", () => {
 
     expect(messagesTo("channel")).toHaveLength(MAX_ATTEMPTS);
     expect(messagesTo("log")).toEqual(["WOTD channel post failed: fetch failed (ECONNRESET)"]);
-    expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+    expect(mocks.saveSentChannelDef).not.toHaveBeenCalled();
     expect(sendDocument).not.toHaveBeenCalled();
   });
 
@@ -131,7 +133,7 @@ describe("scheduled WOTD", () => {
 
     expect(messagesTo("channel")).toHaveLength(1);
     expect(messagesTo("log")[0]).toContain("chat not found");
-    expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+    expect(mocks.saveSentChannelDef).not.toHaveBeenCalled();
   });
 
   it("keeps the word saved and does not resend it when the GIF fails", async () => {
@@ -143,7 +145,9 @@ describe("scheduled WOTD", () => {
 
     expect(messagesTo("channel")).toHaveLength(1);
     expect(sendDocument).toHaveBeenCalledTimes(MAX_ATTEMPTS);
-    expect(mocks.saveSentChannelDefId).toHaveBeenCalledExactlyOnceWith(7);
+    expect(mocks.saveSentChannelDef).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ defId: 7, word: "yeet" }),
+    );
     expect(messagesTo("log")).toEqual(["WOTD GIF for 'yeet' failed: fetch failed (ECONNRESET)"]);
   });
 
@@ -174,7 +178,7 @@ describe("scheduled WOTD", () => {
     await runJob("preview-time");
 
     expect(messagesTo("log")).toHaveLength(1);
-    expect(mocks.saveSentChannelDefId).not.toHaveBeenCalled();
+    expect(mocks.saveSentChannelDef).not.toHaveBeenCalled();
   });
 });
 

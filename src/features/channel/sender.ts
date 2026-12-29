@@ -1,6 +1,6 @@
 import { getWotds } from "../definitions/scraper";
 import { isUdOutage } from "../definitions/http";
-import { getFirstUnsentDef, saveSentChannelDefId } from "./store";
+import { getFirstUnsentDef, saveSentChannelDef } from "./store";
 import templates from "../definitions/templates";
 import logger from "../../logger";
 import { logChatId } from "../../config";
@@ -42,7 +42,7 @@ export async function sendWord(
 
   // Only mark the word as sent once Telegram has confirmed the message.
   if (saveWotd) {
-    await saveSentChannelDefId(defToSend.defId);
+    await saveSentChannelDef(defToSend);
   }
 
   const { gif } = defToSend;

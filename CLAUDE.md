@@ -38,7 +38,6 @@ Copy `.env.example` to `.env`. The only required variable is `BOT_TOKEN`. All ot
 | `STATS_POST_TIME` | Cron expression to auto-post yesterday's stats to the log chat, plus the weekly summary on Mondays |
 | `DATA_PATH` | Directory for persistent storage (default: `./data/`) |
 | `CHANNEL_LINK` | URL shown on the inline keyboard "Urban Dictionary Channel" button |
-| `MAX_CHANNEL_DEFS` | How many sent definition IDs to keep to avoid reposting (default: 10) |
 | `MESSAGE_CHARACTER_LIMIT` | Max message length before replacing the definition with a permalink fallback (default: 4096) |
 
 Cron expressions use 6-field format (seconds first): `s m h dom mon dow`.
@@ -53,7 +52,7 @@ Single long-running Node.js process. `src/index.ts` creates a `TelegramClient`, 
 src/
 ├── features/
 │   ├── definitions/   # UD API, scraper, http (fetch with retry and logging), cache, formatter, keyboards, templates
-│   ├── channel/       # WOTD scheduling (croner), sender, store
+│   ├── channel/       # WOTD scheduling (croner), sender, history of sent definitions
 │   └── stats/         # SQLite store, text reports, date helpers
 ├── shared/
 │   ├── log-context.ts # Tags log lines with the update being handled
@@ -61,6 +60,7 @@ src/
 │   └── telegram/      # TelegramClient (fetch), Poller (getUpdates), router, safe (notifyLogChat, runSafely), types
 ├── ud-bot.ts          # UdBot: orchestrates handlers, admin commands, stats display
 ├── bot-command.ts     # Parses /command arg1 arg2 from a Message
+├── database.ts        # Opens bot.db, runs its upgrade steps, imports the legacy JSON files
 ├── config.ts          # zod schema — validates all env vars at startup
 ├── index.ts           # Entry point
 ├── logger.ts          # debug-based logger
@@ -78,9 +78,9 @@ src/
 
 **Inline keyboard navigation:** Callback data is `{term}_{position}` compressed with `lz-string` → base64. `parseButtonClick` in `features/definitions/keyboards.ts` splits on the last `_` to get term and position, then re-fetches (hits cache). Navigation wraps cyclically.
 
-**WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` compares against `data/channel.json`. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the def ID is saved only after Telegram confirms the message.
+**WOTD channel feature:** `features/channel/` — `getWotds()` scrapes the UD homepage. `getFirstUnsentDef` skips every definition already in the `sent_defs` table, so none is ever repeated. GIFs are sent as a separate `sendDocument` call. Scheduling via `croner`; wrap every scheduled task in `runSafely`, since an unhandled rejection kills the process. Sends retry transient errors, and the definition is saved only after Telegram confirms the message.
 
-**Persistent storage:** files in `DATA_PATH`. `channel.json` holds `{ sentDefIds: number[] }`. Stats live in `stats.db` (built-in `node:sqlite`, Node 22.13+; still experimental in Node 22), one row per date, user and interaction type. When the database is first created it imports the legacy `stats/YYYY-MM-DD.json` files, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `stats.db-wal` too.
+**Persistent storage:** `bot.db` in `DATA_PATH`, using the built-in `node:sqlite` (Node 22.13+; still experimental in Node 22). `daily` has one row per date, user and interaction type; `sent_defs` has every definition posted to the channel. To change the schema, add a step at the end of `steps` in `src/database.ts`; never edit one already released. The first steps import the legacy `stats/YYYY-MM-DD.json` and `channel.json`, which are kept as a backup and no longer updated. To back up the database while the bot runs, copy `bot.db-wal` too.
 
 **Admin commands** (sent in `LOG_CHAT_ID` by `ADMIN_ID`):
 

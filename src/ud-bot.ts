@@ -15,13 +15,13 @@ import {
   addStats,
   getDayReport,
   getPeriodReport,
-  initStats,
   InteractionType,
   isPeriod,
   yesterday,
   parseDate,
 } from "./features/stats";
 import { sendWord as sendChannelWord } from "./features/channel/sender";
+import { getDatabase } from "./database";
 import { UdApiNotAvailableError } from "./exceptions/UdApiNotAvailableError";
 import {
   adminId,
@@ -69,10 +69,10 @@ export class UdBot {
   }
 
   /** Run at startup, so the first user does not wait for the import. */
-  async openStats(): Promise<void> {
-    const skipped = initStats();
-    if (skipped.length > 0) {
-      await notifyLogChat(this.client, `Unreadable stats files, not imported: ${skipped.join(", ")}`);
+  async openDatabase(): Promise<void> {
+    const { skippedFiles } = getDatabase();
+    if (skippedFiles.length > 0) {
+      await notifyLogChat(this.client, `Unreadable files, not imported: ${skippedFiles.join(", ")}`);
     }
   }
 
