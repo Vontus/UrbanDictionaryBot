@@ -116,26 +116,35 @@ describe("WOTD queue", () => {
     expect(statuses()).toEqual(["rejected", "skipped", "approved"]);
   });
 
-  it("offers current topics after the word of the day, by expiry, until they expire", async () => {
+  it("offers current topics before the word of the day, by expiry, until they expire", async () => {
     await addToQueue([
       { defId: 1, word },
-      { defId: 2, word, expires: "2027-01-10" },
-      { defId: 3, word, expires: "2027-01-02" },
-      { defId: 4, word, date: "2027-01-01" },
+      { defId: 2, word, expires: "2026-12-31", occasion: "News" },
+      { defId: 3, word, expires: "2026-12-30", occasion: "News" },
+      { defId: 4, word, date: "2026-12-30" },
+      { defId: 5, word, date: "2026-12-31" },
     ]);
-    for (const { defId } of listQueue()) setStatus(defId, "approved");
-    expect(ids(getCandidates("2027-01-01"))).toEqual([4, 3, 2, 1]);
-    expect(ids(getCandidates("2027-01-02"))).toEqual([3, 2, 1]);
-    expect(ids(getCandidates("2027-01-03"))).toEqual([2, 1]);
-    expect(ids(getCandidates("2027-01-11"))).toEqual([1]);
+    getDatabase().db.exec("UPDATE wotd_queue SET status = 'approved'");
+    expect(ids(getCandidates("2026-12-30"))).toEqual([3, 2, 4, 1]);
+    expect(ids(getCandidates("2026-12-31"))).toEqual([2, 5, 1]);
+    expect(ids(getCandidates("2027-01-01"))).toEqual([1]);
   });
 
   it("rejects a word that is expired or has both dates", async () => {
-    expect(await addToQueue([{ defId: 1, word, expires: "2026-12-29" }])).toEqual([
+    expect(await addToQueue([{ defId: 1, word, expires: "2026-12-29", occasion: "News" }])).toEqual([
       "r&b (1): 2026-12-29 has already passed",
+    ]);
+    expect(await addToQueue([{ defId: 1, word, expires: "2027-01-01", occasion: "News" }])).toEqual([
+      "r&b (1): current topics expire today or tomorrow",
     ]);
     const both = { defId: 1, word, date: "2027-01-01", expires: "2027-01-02" };
     expect((await addToQueue([both]))[0]).toContain("cannot have both");
+  });
+
+  it("rejects a word about a current topic that does not say which one", async () => {
+    const problems = await addToQueue([{ defId: 1, word, expires: "2027-01-02" }]);
+    expect(problems).toEqual([expect.stringContaining("needs an occasion")]);
+    expect(listQueue()).toEqual([]);
   });
 
   it("saves votes with the batch or later, all or nothing", async () => {

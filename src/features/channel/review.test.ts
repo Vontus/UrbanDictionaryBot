@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const getById = vi.hoisted(() => vi.fn());
 vi.mock("../definitions/api", () => ({ default: { getById } }));
 
-import { handleReviewButton, handleReviewGif, handleReviewReply, startReview } from "./review";
+import { handleReviewButton, handleReviewGif, handleReviewReply, startNews, startReview } from "./review";
 import { addToQueue, getQueued, listQueue, saveVotes, setStatus } from "./queue";
 import { queueReport, queueScreen, supplyWarning } from "./queue-report";
 import { saveSentChannelDef } from "./store";
@@ -92,7 +92,9 @@ describe("WOTD review", () => {
   it("goes through the special days first, then the rest, skipping spare options", async () => {
     await start();
     expect(sent[0].text).toContain("#WordOfTheDay");
-    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Wed 30 Dec · Valentine's Day\nOption 1 of 2");
+    expect(last()).toContain(
+      "<b>w3</b>\n\n<b>⭐ Special day</b>\nValentine's Day\n\n📅 Would go out on Wed 30 Dec\n\n🔢 Option 1 of 2",
+    );
 
     await press("show:4");
     expect(last()).toContain("<b>w4</b>");
@@ -102,7 +104,7 @@ describe("WOTD review", () => {
     expect(statusOf(4)).toBe("skipped");
 
     expect(sent.slice(-2)[0].text).toBe("GIF https://example.com/1.gif");
-    expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Thu 31 Dec\n2 left to review");
+    expect(last()).toContain("<b>w1</b>\n\n<b>🔄 Any day</b>\n\n📅 Would go out on Thu 31 Dec\n\n📝 2 left to review");
     await press("approve:1");
     await press("reject:2");
     expect(last()).toContain("Nothing left to review");
@@ -219,20 +221,20 @@ describe("review order", () => {
     getDatabase().db.exec("UPDATE wotd_queue SET date = '2026-12-31' WHERE date IS NOT NULL");
     await addToQueue([word(5)]);
     await start();
-    expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Wed 30 Dec");
+    expect(last()).toContain("<b>w1</b>\n\n<b>🔄 Any day</b>\n\n📅 Would go out on Wed 30 Dec");
     await press("approve:1");
-    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Thu 31 Dec");
+    expect(last()).toContain("<b>w3</b>\n\n<b>⭐ Special day</b>\nValentine's Day\n\n📅 Would go out on Thu 31 Dec");
     await press("approve:3");
-    expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Fri 1 Jan");
+    expect(last()).toContain("<b>w2</b>\n\n<b>🔄 Any day</b>\n\n📅 Would go out on Fri 1 Jan");
     await press("reject:2");
-    expect(last()).toContain("<b>w5</b>\n🔄 Any day · would go out on Fri 1 Jan");
+    expect(last()).toContain("<b>w5</b>\n\n<b>🔄 Any day</b>\n\n📅 Would go out on Fri 1 Jan");
   });
 
   it("skips the days left to UD when only later special days are pending", async () => {
     setStatus(1, "rejected");
     setStatus(2, "rejected");
     await start();
-    expect(last()).toContain("<b>w3</b>\n⭐ Special day: Sun 14 Feb");
+    expect(last()).toContain("<b>w3</b>\n\n<b>⭐ Special day</b>\nValentine's Day\n\n📅 Would go out on Sun 14 Feb");
   });
 
   it("goes to a more urgent day instead of resuming a later one", async () => {
@@ -248,9 +250,9 @@ describe("review order", () => {
   it("leaves a word for later without rejecting it", async () => {
     await start();
     await press("later:1");
-    expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Wed 30 Dec");
+    expect(last()).toContain("<b>w2</b>\n\n<b>🔄 Any day</b>\n\n📅 Would go out on Wed 30 Dec");
     await press("approve:2");
-    expect(last()).toContain("<b>w1</b>\n🔄 Any day · would go out on Thu 31 Dec");
+    expect(last()).toContain("<b>w1</b>\n\n<b>🔄 Any day</b>\n\n📅 Would go out on Thu 31 Dec");
   });
 });
 
@@ -323,35 +325,68 @@ describe("votes", () => {
 });
 
 describe("current topics", () => {
+  const news = (): Promise<void> => startNews(client, CHAT);
+  const today = "2026-12-30";
   beforeEach(async () => {
-    expect(await addToQueue([{ ...word(6), expires: "2027-01-02" }])).toEqual([]);
+    const current = { expires: today, occasion: "Elections & co" };
+    expect(await addToQueue([{ ...word(6), ...current }, { ...word(7), ...current }])).toEqual([]);
   });
 
-  it("reviews them before the undated words, even if those cover the day", async () => {
-    setStatus(1, "approved");
-    await start();
-    expect(last()).toContain(
-      "<b>w6</b>\n📰 Current topic · would go out on Wed 30 Dec, valid until Sat 2 Jan",
-    );
-    await press("approve:6");
-    expect(last()).toContain("<b>w2</b>\n🔄 Any day · would go out on Fri 1 Jan");
-  });
-
-  it("plans them after special days and before the rest, until they expire", () => {
-    [1, 2, 3, 6].forEach((id) => setStatus(id, "approved"));
-    getDatabase().db.exec("UPDATE wotd_queue SET date = '2026-12-30' WHERE def_id = 3");
-    const words = (from: string): string[] => queueReport(from).match(/w\d/g) ?? [];
-    expect(words("2026-12-30")).toEqual(["w3", "w6", "w1", "w2"]);
-    expect(queueReport("2026-12-30")).toContain("📰 Thu 31 Dec · <b>w6</b>");
-    expect(words("2027-01-03")).toEqual(["w1", "w2"]);
-  });
-
-  it("are not offered for review once expired, and warn before", async () => {
-    expect(supplyWarning("2026-12-30")).toContain("📰 1 about current topics to review, until Sat 2 Jan");
-    vi.setSystemTime(new Date(2027, 0, 3, 12));
-    expect(supplyWarning("2027-01-03")).not.toContain("current topics");
+  it("are left out of /review, which goes on with the other words", async () => {
+    await news();
     await start();
     expect(last()).toContain("<b>w1</b>");
+    expect(last()).toContain("4 left to review");
+    await press("approve:1");
+    expect(last()).toContain("<b>w2</b>");
+  });
+
+  it("replace the planned word, which waits for another day", async () => {
+    setStatus(1, "approved");
+    await news();
+    expect(last()).toContain(
+      "<b>w6</b>\n\n<b>📰 Current topic</b>\nElections &amp; co\n\n📅 Would go out today instead of <b>w1</b>\n\n🔢 Option 1 of 2",
+    );
+    await press("show:7");
+    expect(last()).toContain("Option 2 of 2");
+    await press("approve:7");
+    expect(last()).toBe("✅ <b>w7</b> goes out today");
+    expect(statusOf(6)).toBe("skipped");
+    expect(queueReport(today).match(/w\d/g)).toEqual(["w7", "w1"]);
+
+    await press("back:7");
+    expect(last()).toContain("<b>w7</b>");
+    expect(statusOf(6)).toBe("pending");
+  });
+
+  it("keep the planned word if none is chosen", async () => {
+    setStatus(1, "approved");
+    await news();
+    await press("none:6");
+    expect([statusOf(6), statusOf(7)]).toEqual(["rejected", "rejected"]);
+    expect(last()).toBe("📰 No current topics to choose. <b>w1</b> goes out today");
+  });
+
+  it("warn when the special word of the day would be lost, and give it back", async () => {
+    getDatabase().db.exec("UPDATE wotd_queue SET date = '2026-12-30' WHERE def_id = 3");
+    setStatus(3, "approved");
+    await news();
+    expect(last()).toContain("instead of <b>w3</b>\n⚠️ <b>w3</b> would not be posted any other day");
+    await press("approve:6");
+    expect(queueReport(today)).toContain("📰 Wed 30 Dec · <b>w6</b>");
+    await press("open:6");
+    await press("reject:6");
+    expect(last()).toContain("<b>w7</b>");
+    expect(queueReport(today)).toContain("⭐ Wed 30 Dec · <b>w3</b>");
+  });
+
+  it("have their own warning, only until they expire", async () => {
+    expect(supplyWarning(today)).toContain("📰 2 about current topics to post today: /news");
+    expect(supplyWarning(today)).toContain("4 waiting for your /review");
+    vi.setSystemTime(new Date(2026, 11, 31, 12));
+    expect(supplyWarning("2026-12-31")).not.toContain("current topics");
+    await news();
+    expect(last()).toBe("📰 No current topics to choose. One of UD's picks goes out today");
   });
 });
 
@@ -370,7 +405,7 @@ describe("changing approved words", () => {
       "3=wotd:open:3",
     ]);
     await press("open:2");
-    expect(last()).toContain("Any day · goes out on Thu 31 Dec\n✅ Already approved");
+    expect(last()).toContain("✅ Already approved\n📅 Goes out on Thu 31 Dec");
   });
 
   it("keeps the word approved while its GIF changes, and closes it", async () => {
@@ -387,7 +422,7 @@ describe("changing approved words", () => {
     await press("reject:3");
     expect(statusOf(3)).toBe("rejected");
     expect(last()).toContain("“w3” will not be posted");
-    expect(last()).toContain("<b>w4</b>\n⭐ Special day");
+    expect(last()).toContain("<b>w4</b>\n\n<b>⭐ Special day</b>");
   });
 
   it("switches between the list and the buttons on the same message", async () => {

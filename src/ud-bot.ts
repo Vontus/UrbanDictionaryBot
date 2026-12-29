@@ -27,6 +27,7 @@ import {
   handleReviewButton,
   handleReviewGif,
   handleReviewReply,
+  startNews,
   startReview,
 } from "./features/channel/review";
 import { isReviewButton } from "./features/channel/review-button";
@@ -225,7 +226,7 @@ export class UdBot {
           await this.handleError(error as Error);
           await this.client.sendMessage(
             callbackQuery.message.chat.id,
-            "Something went wrong. Go on with /review",
+            "Something went wrong. Go on with /review or /news",
           );
         }
       } else {
@@ -341,7 +342,10 @@ export class UdBot {
           await this.handleWotdCommand(command);
           break;
         case "review":
-          await this.handleReviewCommand(command);
+          await this.handleReviewCommand(command, startReview);
+          break;
+        case "news":
+          await this.handleReviewCommand(command, startNews);
           break;
         case "queue": {
           const { text, reply_markup } = queueScreen(nextPostDate(), false);
@@ -381,12 +385,15 @@ export class UdBot {
     await sendChannelWord(this.client, chatId, saveWord, date);
   }
 
-  async handleReviewCommand({ message }: BotCommand): Promise<void> {
+  async handleReviewCommand(
+    { message }: BotCommand,
+    start: typeof startReview,
+  ): Promise<void> {
     if (message.chat.type !== "private") {
-      await this.client.sendMessage(message.chat.id, "Use /review in a private chat with me");
+      await this.client.sendMessage(message.chat.id, "Use that command in a private chat with me");
       return;
     }
-    await startReview(this.client, message.chat.id);
+    await start(this.client, message.chat.id);
   }
 
   async handleStatsCommand(command: BotCommand): Promise<void> {

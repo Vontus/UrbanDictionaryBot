@@ -29,6 +29,7 @@ export default {
       "",
       "📖 <b>Word of the day</b>",
       "/review – approve or reject the pending words (private chat only)",
+      "/news – choose a word about a current topic for the next post (private chat only)",
       "/queue – what is coming, with buttons to change or withdraw a word",
       "/wotd – preview the next word, without posting it",
       "<code>/wotd ch</code> – ⚠️ post it to the channel now",

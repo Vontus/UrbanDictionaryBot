@@ -1,5 +1,5 @@
 import { addDays, formatDate } from "../stats/date";
-import { isOutdated, listPending, listQueue, QueuedWotd } from "./queue";
+import { isOutdated, isTopical, listPending, listQueue, QueuedWotd } from "./queue";
 
 export interface PlannedDay {
   date: string;
@@ -22,7 +22,10 @@ export function planDays(from: string, assumed?: number): PlannedDay[] {
   for (let date = from; ; date = plusDays(date, 1)) {
     left = left.filter((entry) => !isOutdated(entry, date));
     if (left.length === 0) return days;
-    const entry = left.find((e) => e.date === date) ?? left.find((e) => e.date == null);
+    const entry =
+      left.find(isTopical) ??
+      left.find((e) => e.date === date) ??
+      left.find((e) => e.date == null);
     left = left.filter((e) => e !== entry && e.date !== date);
     days.push({ date, entry });
   }
@@ -30,26 +33,24 @@ export function planDays(from: string, assumed?: number): PlannedDay[] {
 
 /**
  * The word to review next: one for the first day from `from` that could get a
- * better word than it has. Days with nothing to review are left to UD.
+ * better word than it has. Days with nothing to review are left to UD. Words
+ * about current topics are not included: see `startNews`.
  */
 export function nextToReview(from: string): QueuedWotd | undefined {
-  const pending = listPending(from);
+  const pending = listPending(from).filter((entry) => !isTopical(entry));
   const plan = planDays(from);
-  const lastDay = pending.reduce((last, { date, expires }) => {
-    const day = date ?? expires ?? "";
-    return day > last ? day : last;
-  }, "");
-  const undated = pending.find(({ date, expires }) => date == null && expires == null);
+  const lastDay = pending.reduce(
+    (last, { date }) => (date != null && date > last ? date : last),
+    "",
+  );
+  const undated = pending.find(({ date }) => date == null);
   for (let i = 0; ; i++) {
     const date = plusDays(from, i);
     if (undated === undefined && date > lastDay) return undefined;
     const planned = plan[i]?.entry;
-    if (planned?.date != null) continue;
+    if (planned != null && (planned.date != null || isTopical(planned))) continue;
     const special = pending.find((entry) => entry.date === date);
     if (special !== undefined) return special;
-    if (planned?.expires != null) continue;
-    const current = pending.find(({ expires }) => expires != null && expires >= date);
-    if (current !== undefined) return current;
     if (planned === undefined && undated !== undefined) return undated;
   }
 }

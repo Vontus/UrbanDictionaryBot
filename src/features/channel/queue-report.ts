@@ -1,7 +1,7 @@
 import encode from "../definitions/encoder";
-import { dayLabel, occasionLabel } from "./labels";
+import { dayLabel, occasionLabel, whenLabel } from "./labels";
 import { planDays, PlannedDay, plusDays } from "./plan";
-import { isOutdated, listPending, listQueue, QueuedWotd } from "./queue";
+import { isOutdated, isTopical, listPending, listQueue, QueuedWotd } from "./queue";
 import { reviewButton } from "./review-button";
 import type { InlineKeyboardButton, InlineKeyboardMarkup } from "../../shared/telegram/types";
 
@@ -9,6 +9,12 @@ import type { InlineKeyboardButton, InlineKeyboardMarkup } from "../../shared/te
 const MAX_DAYS = 60;
 const BUTTONS_PER_ROW = 8;
 const WARNING_DAYS = 7;
+
+function countPending(from: string): { topical: number; rest: number } {
+  const pending = listPending(from);
+  const topical = pending.filter(isTopical).length;
+  return { topical, rest: pending.length - topical };
+}
 
 /** The last day before the first one left to UD, and the last special day. */
 function getLimits(days: PlannedDay[]): { covered?: string; special?: string } {
@@ -40,16 +46,12 @@ export function supplyWarning(from: string): string | null {
         : "⭐ There are no special days ready",
     );
   }
-  const current = listPending(from).filter(({ expires }) => expires != null);
-  if (current.length > 0) {
-    lines.push(
-      `📰 ${current.length} about current topics to review, until ${dayLabel(current[0].expires ?? "")}`,
-    );
+  const { topical, rest } = countPending(from);
+  if (lines.length > 0) {
+    lines.push(rest > 0 ? `📝 ${rest} waiting for your /review` : "📝 Time for a new batch");
   }
-  if (lines.length === 0) return null;
-  const pending = listPending(from).length;
-  lines.push(pending > 0 ? `📝 ${pending} waiting for your /review` : "📝 Time for a new batch");
-  return lines.join("\n");
+  if (topical > 0) lines.unshift(`📰 ${topical} about current topics to post ${whenLabel(from)}: /news`);
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 /**
@@ -116,8 +118,9 @@ export function queueReport(from: string, numbered = false): string {
     }
   }
 
-  const pending = listPending(from).length;
-  lines.push("", pending > 0 ? `📝 ${pending} to review: /review` : "📝 Nothing to review");
+  const { topical, rest } = countPending(from);
+  lines.push("", rest > 0 ? `📝 ${rest} to review: /review` : "📝 Nothing to review");
+  if (topical > 0) lines.push(`📰 ${topical} about current topics: /news`);
   lines.push("<i>⭐ special day · 📰 current topic · 🎞 has a GIF</i>");
   return lines.join("\n");
 }

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDatabase } from "../../database";
 import UrbanApi from "../definitions/api";
 import encode from "../definitions/encoder";
-import { formatDate, parseDate } from "../stats/date";
+import { addDays, formatDate, parseDate } from "../stats/date";
 import { describeError } from "../../shared/retry";
 
 export interface QueuedWotd {
@@ -11,9 +11,9 @@ export interface QueuedWotd {
   word: string;
   /** YYYY-MM-DD. Posted only on that day; without it, on the first free one. */
   date: string | null;
-  /** Last day to post a word about a current topic, which goes before the others. */
+  /** Last day to post a word about a current topic: the day of the batch or the next one. */
   expires: string | null;
-  /** What is special about `date`, shown when reviewing. */
+  /** What is special about `date`, or the news behind `expires`. Only the admin sees it. */
   occasion: string | null;
   /** A link, or the Telegram file id of a GIF sent to this bot. */
   gif: string | null;
@@ -64,6 +64,9 @@ const batchSchema = z
       .strict()
       .refine(({ date, expires }) => date == null || expires == null, {
         message: "cannot have both date and expires",
+      })
+      .refine(({ expires, occasion }) => expires == null || occasion != null, {
+        message: "needs an occasion saying which current topic it is about",
       }),
   )
   .min(1);
@@ -80,13 +83,13 @@ const select = (condition: string, ...params: (string | number)[]): QueuedWotd[]
     .all(...params) as unknown as QueuedWotd[];
 
 /**
- * Approved words that can be posted on `date`, in order: its own, those about
- * current topics (the first to expire goes first) and the rest.
+ * Approved words that can be posted on `date`, in order: those about current
+ * topics (the first to expire goes first), its own and the rest.
  */
 export function getCandidates(date: string): QueuedWotd[] {
   return select(
     `AND status = 'approved' AND (date IS NULL OR date = ?) AND (expires IS NULL OR expires >= ?)
-     ORDER BY date IS NULL, expires IS NULL, expires, id`,
+     ORDER BY expires IS NULL, expires, date IS NULL, id`,
     date,
     date,
   );
@@ -101,6 +104,20 @@ export function listQueue(): QueuedWotd[] {
 export const isOutdated = ({ date, expires }: QueuedWotd, from: string): boolean =>
   (date ?? expires ?? from) < from;
 
+/** Words about current topics are chosen on the day itself, apart from the rest. */
+export const isTopical = ({ expires }: QueuedWotd): boolean => expires != null;
+
+/** The words it competes with, itself included: only one of them is posted. */
+export function getOptions(entry: QueuedWotd): QueuedWotd[] {
+  const today = formatDate(new Date());
+  if (isTopical(entry)) {
+    return listQueue().filter((other) => isTopical(other) && !isOutdated(other, today));
+  }
+  return listQueue().filter(({ defId, date }) =>
+    entry.date != null ? date === entry.date : defId === entry.defId,
+  );
+}
+
 /** Words to review that can still be posted on `from` or later. */
 export function listPending(from = formatDate(new Date())): QueuedWotd[] {
   return listQueue().filter((entry) => entry.status === "pending" && !isOutdated(entry, from));
@@ -112,43 +129,46 @@ export function getQueued(defId: number): QueuedWotd | undefined {
 }
 
 /**
- * Changes the status of a word, and of the other options for its date: they are
- * skipped when it is approved, and offered again if the date is left without an
- * approved word. False if nothing changed.
+ * Changes the status of a word, and of its other options: they are skipped when
+ * it is approved, and offered again if none is left approved. False if nothing
+ * changed.
  */
 export function setStatus(defId: number, status: Exclude<Status, "skipped">): boolean {
   const entry = getQueued(defId);
   if (entry === undefined || entry.status === status) return false;
+  const others = getOptions(entry).filter((other) => other.defId !== defId);
   inTransaction((db) => {
     db.prepare(
       `UPDATE wotd_queue SET status = ?, reason = NULL, reviewed_at = CASE WHEN ? = 'pending' THEN NULL
          ELSE (SELECT COALESCE(MAX(reviewed_at), 0) + 1 FROM wotd_queue) END
        WHERE def_id = ?`,
     ).run(status, status, defId);
-    if (entry.date != null && status === "approved") {
-      db.prepare(
-        `UPDATE wotd_queue SET status = 'skipped'
-         WHERE date = ? AND def_id <> ? AND status IN ('pending', 'approved')`,
-      ).run(entry.date, defId);
-    } else if (entry.date != null) {
-      db.prepare(
-        `UPDATE wotd_queue SET status = 'pending' WHERE date = ? AND status = 'skipped'
-         AND NOT EXISTS (SELECT 1 FROM wotd_queue WHERE date = ? AND status = 'approved')`,
-      ).run(entry.date, entry.date);
+    const update = db.prepare("UPDATE wotd_queue SET status = ? WHERE def_id = ?");
+    if (status === "approved") {
+      for (const other of others) {
+        if (other.status !== "rejected") update.run("skipped", other.defId);
+      }
+    } else if (!others.some((other) => other.status === "approved")) {
+      for (const other of others) {
+        if (other.status === "skipped") update.run("pending", other.defId);
+      }
     }
   });
   return true;
 }
 
-/** Rejects every pending option for a date, as a single decision. */
-export function rejectOptions(date: string): void {
-  getDatabase()
-    .db.prepare(
-      `UPDATE wotd_queue SET status = 'rejected',
-         reviewed_at = (SELECT COALESCE(MAX(reviewed_at), 0) + 1 FROM wotd_queue)
-       WHERE date = ? AND status = 'pending'`,
-    )
-    .run(date);
+/** Rejects every pending option of a word, as a single decision. */
+export function rejectOptions(entry: QueuedWotd): void {
+  const pending = getOptions(entry).filter(({ status }) => status === "pending");
+  inTransaction((db) => {
+    const row = db
+      .prepare("SELECT COALESCE(MAX(reviewed_at), 0) + 1 AS decision FROM wotd_queue")
+      .get() as { decision: number };
+    const reject = db.prepare(
+      "UPDATE wotd_queue SET status = 'rejected', reviewed_at = ? WHERE def_id = ?",
+    );
+    for (const { defId } of pending) reject.run(row.decision, defId);
+  });
 }
 
 /**
@@ -287,6 +307,7 @@ export async function addToQueue(input: unknown): Promise<string[]> {
   const isSent = db.prepare("SELECT 1 FROM sent_defs WHERE def_id = ?");
   const getStatus = db.prepare("SELECT status FROM wotd_queue WHERE def_id = ?");
   const today = formatDate(new Date());
+  const tomorrow = formatDate(addDays(new Date(), 1));
   const ids = new Set<number>();
   const taken = new Set(
     listQueue()
@@ -304,6 +325,8 @@ export async function addToQueue(input: unknown): Promise<string[]> {
     const queued = getStatus.get(defId);
     if (queued !== undefined) report(`already in the queue, ${queued.status}`);
     if (expires != null && expires < today) report(`${expires} has already passed`);
+    // They go before special days, so they must not linger. Tomorrow is for batches after today's post.
+    if (expires != null && expires > tomorrow) report("current topics expire today or tomorrow");
     if (date != null) {
       if (date < today) report(`${date} has already passed`);
       if (taken.has(date)) report(`${date} already has an approved word`);
