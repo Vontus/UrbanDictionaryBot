@@ -52,10 +52,11 @@ Single long-running Node.js process. `src/index.ts` creates a `TelegramClient`, 
 ```
 src/
 ├── features/
-│   ├── definitions/   # UD API, scraper, cache, formatter, keyboards, templates
+│   ├── definitions/   # UD API, scraper, http (fetch with retry and logging), cache, formatter, keyboards, templates
 │   ├── channel/       # WOTD scheduling (croner), sender, store
 │   └── stats/         # Aggregator, file store, date helpers
 ├── shared/
+│   ├── log-context.ts # Tags log lines with the update being handled
 │   ├── retry.ts       # isTransientError, isConnectError, describeError, withRetry (backoff)
 │   └── telegram/      # TelegramClient (fetch), Poller (getUpdates), router, safe (notifyLogChat, runSafely), types
 ├── ud-bot.ts          # UdBot: orchestrates handlers, admin commands, stats display
@@ -70,6 +71,10 @@ src/
 **Request flow:** `Poller` calls `getUpdates`, `router.route()` dispatches each update to `UdBot`'s handlers. Messages and inline queries hit `features/definitions/api.ts`, which checks an in-memory `DefinitionCache`, then the UD REST API, then falls back to a cheerio scrape of `urbandictionary.com`.
 
 **Telegram request retries:** `TelegramClient` makes up to 3 quick attempts. If the connection was never established, any method is retried; after that point only methods in `REPEATABLE_METHODS` are, because repeating a send could post a duplicate. `src/index.ts` raises Node's per-address connection timeout from 250ms to 5s so the OS can resend a lost packet.
+
+**Urban Dictionary requests:** the API and the scraper both go through `fetchUd` in `features/definitions/http.ts`. It retries once, quickly, on 5xx and network errors, but not on its own 10s timeout. Failures log the status, duration, headers and start of the body; the query is left out because it holds what the user typed.
+
+**Log ids:** `router.route()` runs each update inside `runWithLogId`, so every line logged while handling it starts with `[u<update_id>]`. Lines without an id come from polling, cron jobs or startup.
 
 **Inline keyboard navigation:** Callback data is `{term}_{position}` compressed with `lz-string` → base64. `parseButtonClick` in `features/definitions/keyboards.ts` splits on the last `_` to get term and position, then re-fetches (hits cache). Navigation wraps cyclically.
 

@@ -190,6 +190,9 @@ export class UdBot {
 
     try {
       const buttonResponse = await keyboards.parseButtonClick(callbackQuery);
+      logger.log(
+        `button: position ${buttonResponse.position} on message ${callbackQuery.message.message_id}`,
+      );
       const def = buttonResponse.definitions[buttonResponse.position];
       const inlineKeyboard = keyboards.buildFromDefinition(buttonResponse);
 

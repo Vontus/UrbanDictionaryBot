@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { route } from "./router";
+import { getLogId } from "../log-context";
 import type { Update } from "./types";
 
 const makeUpdate = (partial: Partial<Update>): Update =>
@@ -39,6 +40,21 @@ describe("route", () => {
     const update = makeUpdate({ inline_query: { id: "xyz" } as Update["inline_query"] });
     route(update, { onMessage }, () => {});
     expect(onMessage).not.toHaveBeenCalled();
+  });
+
+  it("tags the logs of each update, including its error handler", async () => {
+    const ids: (string | undefined)[] = [];
+    const onMessage = async (): Promise<void> => {
+      await new Promise((r) => setTimeout(r, 0));
+      ids.push(getLogId());
+      throw new Error("boom");
+    };
+    const message = {} as Update["message"];
+    route(makeUpdate({ update_id: 1, message }), { onMessage }, () => ids.push(getLogId()));
+    route(makeUpdate({ update_id: 2, message }), { onMessage }, () => ids.push(getLogId()));
+    await vi.waitFor(() => expect(ids).toHaveLength(4));
+    expect(ids.sort()).toEqual(["u1", "u1", "u2", "u2"]);
+    expect(getLogId()).toBeUndefined();
   });
 
   it("calls onError if a handler rejects", async () => {

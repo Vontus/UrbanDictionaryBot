@@ -77,12 +77,14 @@ describe("TelegramClient retries", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("treats 'not modified' as success only when repeating an edit", async () => {
-    fetchMock.mockRejectedValueOnce(connectionReset()).mockResolvedValue(notModified);
-    expect(await settle(edit())).toBe(true);
-
-    fetchMock.mockReset();
+  it("treats 'not modified' as success, e.g. after a double tap", async () => {
     fetchMock.mockResolvedValue(notModified);
+    expect(await settle(edit())).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("still rejects other edit errors", async () => {
+    fetchMock.mockResolvedValue(reply({ ok: false, description: "Bad Request: chat not found" }));
     expect(await settle(edit())).toBeInstanceOf(Error);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
